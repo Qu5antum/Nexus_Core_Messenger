@@ -4,9 +4,10 @@ import uuid
 
 from src.database.db import AsyncSession, get_session
 from src.services.auth_service import AuthService
-from src.api.schemas.user_schema import UserCreate, DummyLoginRequest
+from src.api.schemas.user_schema import UserCreate
 from src.auth.jwt_handler import JWTHandler
 
+jwt_handler = JWTHandler()
 
 auth_route = APIRouter(
     prefix="/api/user",
@@ -15,20 +16,7 @@ auth_route = APIRouter(
 
 
 async def get_auth_service(session: AsyncSession = Depends(get_session)):
-    return AuthService(session=session, jwt_handler=JWTHandler)
-
-
-@auth_route.post("/dummyLogin", status_code=201)
-async def dummy_login(data: DummyLoginRequest):
-    token = JWTHandler.create_access_token(
-        subject=str(uuid.uuid4()),
-        role=data.role
-    )   
-
-    return {
-        "access_token": token,
-        "token_type": "bearer"
-    }
+    return AuthService(session=session, jwt_handler=jwt_handler)
 
 
 @auth_route.post("/register", status_code=201)

@@ -5,9 +5,6 @@ from typing import Optional
 
 from src.database.models import UserRole
 
-class DummyLoginRequest(BaseModel):
-    role: UserRole
-
 
 class UserBase(BaseModel):
     username: str
