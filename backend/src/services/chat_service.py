@@ -38,7 +38,7 @@ class ChatService:
 
 	@staticmethod
 	def _get_user_chats_cache_key(user_id: UUID) -> str:
-		return f"chat:{user_id}"
+		return f"chats:{user_id}"
 
 	@staticmethod
 	def _get_user_chat_by_id_cach_key(chat_id: UUID, user_id: UUID) -> str:
@@ -46,7 +46,7 @@ class ChatService:
 
 	@staticmethod
 	def _get_common_chats_of_user_cache_key(user_id: UUID) -> str:
-		return f"common_chat:{user_id}"
+		return f"common_chats:{user_id}"
 
 	async def create_private_chat(self, phone_number: str, current_user: User) -> ChatResponse:
 		user_id = await self.user_repo.get_user_id_by_phone_number(phone_number=phone_number)

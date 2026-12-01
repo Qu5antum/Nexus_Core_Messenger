@@ -37,11 +37,11 @@ class ChatParticipantService:
 
 	@staticmethod
 	def _get_user_chats_cache_key(user_id: UUID) -> str:
-		return f"chat:{user_id}"
+		return f"chats:{user_id}"
 
 	@staticmethod
 	def _get_common_chats_of_user_cache_key(user_id: UUID) -> str:
-		return f"common_chat:{user_id}"
+		return f"common_chats:{user_id}"
 
 	@staticmethod
 	def serialize_participant(participant, is_online: bool) -> dict:
@@ -136,10 +136,11 @@ class ChatParticipantService:
 
 			logger.info(f"Participant removed from redis cache, chat_id: {chatId}")
 
-			await self.redis.delete(self._get_user_chats_cache_key(user.id))
-			await self.redis.delete(self._get_common_chats_of_user_cache_key(user.id))
+			for user_id in [user.id, current_user.id]:
+				await self.redis.delete(self._get_user_chats_cache_key(user_id))
+				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-			logger.info(f"User chats removed from redis cache, user_id: {user.id}")
+				logger.info(f"User chats removed from redis cache, user_id: {user.id}")
 
 			logger.info(
 				"New participant added to the chat",
@@ -184,10 +185,11 @@ class ChatParticipantService:
 
 			logger.info(f"Participant removed from redis cache, chat_id: {chatId}")
 
-			await self.redis.delete(self._get_user_chats_cache_key(participant.user_id))
-			await self.redis.delete(self._get_common_chats_of_user_cache_key(participant.user_id))
+			for user_id in [participant.user_id, current_user.id]:
+				await self.redis.delete(self._get_user_chats_cache_key(user_id))
+				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-			logger.info(f"User chats removed from redis cache, user_id: {participant.user_id}")
+				logger.info(f"User chats removed from redis cache, user_id: {user_id}")
 			
 			logger.info(
 				"User successfully removed from the chat",
