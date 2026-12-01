@@ -7,8 +7,10 @@ from uuid import UUID
 
 from src.database.db import AsyncSession
 from src.repositories.user_repository import UserRepository
-from src.exception_handlers.user_exceptions import UserNotFoundException, UnauthorizedException, UserAlreadyExists
+from src.exception_handlers.user_exceptions import UnauthorizedException
 from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.not_found_exception import NotFoundException
+from src.exception_handlers.bad_request_exception import BadRequestException
 from src.auth.utils import verify_password, hash_password
 from src.core.config import settings
 from src.auth.jwt_handler import JWTHandler
@@ -32,7 +34,7 @@ class AuthService:
                 extra={"username": credents.username},
             )
 
-            raise UserNotFoundException("User not found.")
+            raise NotFoundException("User not found.")
 
         if not verify_password(credents.password, user.password):
             logger.warning(
@@ -108,15 +110,7 @@ class AuthService:
                 extra={"user_id": str(user_id)},
             )
 
-            raise UserNotFoundException("User not found.")
-
-        if not user.is_active:
-            logger.warning(
-                "Inactive user refresh token attempt",
-                extra={"user_id": str(user.id)},
-            )
-
-            raise UnauthorizedException("User is inactive.")
+            raise NotFoundException("User not found.")
 
         access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
@@ -144,7 +138,7 @@ class AuthService:
                 "User already exists",
                 extra={"username": user.username}
             )
-            raise UserAlreadyExists("The user already exists.")
+            raise BadRequestException("The user already exists.")
 
         
         hashed_password = hash_password(user.password)

@@ -8,9 +8,10 @@ from src.database.models import User
 from src.repositories.chat_repository import ChatRepository
 from src.repositories.chat_participant_repository import ChatParticipantRepository
 from src.repositories.user_repository import UserRepository
-from src.exception_handlers.chat_exception import ChatIsNotGroupException, OwnerCantLeaveChatException, InvalidChatCreationException
-from src.exception_handlers.user_exceptions import UserNotFoundException, UserAlreadyParticipantInChatException
 from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.not_found_exception import NotFoundException
+from src.exception_handlers.bad_request_exception import BadRequestException
+from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.api.schemas.chat_schema import ChatParticipantResponse
 from .helper import Helper
 from .file_service import FileService
@@ -86,7 +87,7 @@ class ChatParticipantService:
 				extra={"chat_id": str(chatId)}
 			)
 
-			raise ChatIsNotGroupException("Chat is not group, you can't add participant")
+			raise BadRequestException("Chat is not group, you can't add participant")
 
 		await self.helper.get_owner_or_403(ownerId=current_user.id, chatId=chatId)
 		
@@ -98,7 +99,7 @@ class ChatParticipantService:
 				extra={"phone_number": phone_number}
 			)
 
-			raise UserNotFoundException("User not found")
+			raise NotFoundException("User not found")
 
 		if user.id == current_user.id:
 			logger.warning(
@@ -109,7 +110,7 @@ class ChatParticipantService:
 				}
 			)
 
-			raise InvalidChatCreationException("User can't add yourself to chat")
+			raise AccessDeniedException("User can't add yourself to chat")
 
 		is_participant = await self.chat_participant_repo.is_participant(userId=user.id, chatId=chatId)
 
@@ -122,7 +123,7 @@ class ChatParticipantService:
 				}
 			)
 			
-			raise UserAlreadyParticipantInChatException("User already in the chat")
+			raise BadRequestException("User already in the chat")
 
 		try:
 			await self.chat_participant_repo.create(
@@ -172,7 +173,7 @@ class ChatParticipantService:
 				extra={"chat_id": str(chatId)}
 			)
 
-			raise ChatIsNotGroupException("Chat is not group, you can't add participant")
+			raise BadRequestException("Chat is not group, you can't add participant")
 		
 		participant = await self.helper.get_participant_or_404(participant_id)
 
@@ -308,7 +309,7 @@ class ChatParticipantService:
 					}
 				)
 
-				raise OwnerCantLeaveChatException("Owner can't leave chat, if chat has participants, make owner another user or remove every user from chat")
+				raise BadRequestException("Owner can't leave chat, if chat has participants, make owner another user or remove every user from chat")
 
 			await self.chat_participant_repo.delete(id=is_participant.id)
 

@@ -28,15 +28,16 @@ async def get_user_by_phone_number(
 ):
     return await userService.get_user_by_phone_number(phone_number=phone_number)
 
+
 @user_route.get("/user/profile", response_model=UserOut, status_code=200)
 async def get_current_user_profile(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     userService: UserService = Depends(get_user_service)
 ):
-    return await userService.get_user_by_id(user_id=user.id)
+    return await userService.get_current_user_profile(user.id)
 
 
-@user_route.put("/user/update/profile", status_code=200)
+@user_route.patch("/user/update/profile", status_code=200)
 async def update_profile(
     username: str | None = Form(None),
     phone_number: str | None = Form(None),
@@ -72,7 +73,7 @@ async def get_user_profile(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     userService: UserService = Depends(get_user_service)
 ):
-    return await userService.get_user_by_id(user_id=user_id)
+    return await userService.get_user_profile_by_id(user_id)
 
 
 @user_route.get("/user/{user_id}/avatar", status_code=200)

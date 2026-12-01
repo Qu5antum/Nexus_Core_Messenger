@@ -45,7 +45,7 @@ async def create_group_chat(
 	return await chatService.create_group_chat(chat=chat_create, user=user, file=file)
 
 
-@chat_route.put("/chat/{chat_id}/chat_update", response_model=ChatResponse, status_code=200)
+@chat_route.patch("/chat/{chat_id}/chat_update", response_model=ChatResponse, status_code=200)
 async def update_chat(
 	chat_id: UUID,
 	title: str | None = Form(None),

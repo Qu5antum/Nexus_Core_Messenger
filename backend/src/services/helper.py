@@ -4,15 +4,12 @@ from typing import Optional
 
 from src.database.db import AsyncSession
 from src.database.models import Chat, ChatParticipant, Message, User
-from src.exception_handlers.chat_exception import ChatNotFoundException, ChatNotBelongToUserException
-from src.exception_handlers.user_exceptions import UserNotParticipantInChatException
-from src.exception_handlers.message_exception import MessageNotFoundException
-from src.exception_handlers.user_exceptions import UserNotFoundException
+from src.exception_handlers.not_found_exception import NotFoundException
+from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.repositories.chat_repository import ChatRepository
 from src.repositories.chat_participant_repository import ChatParticipantRepository
 from src.repositories.message_repository import MessageRepository
 from src.repositories.user_repository import UserRepository
-from src.exception_handlers.not_found_exception import NotFoundException
 
 logger = logging.getLogger("helper")
 
@@ -34,7 +31,7 @@ class Helper:
 				extra={"chat_id": str(chatId)}
 			)
 
-			raise ChatNotFoundException("Chat not found")
+			raise NotFoundException("Chat not found")
 
 		return chat
 
@@ -50,7 +47,7 @@ class Helper:
 				}
 			)
 
-			raise ChatNotBelongToUserException("Permision denied, this group chat not belong to user")
+			raise AccessDeniedException("Permision denied, this group chat not belong to user")
 
 		return is_owner
 
@@ -69,7 +66,7 @@ class Helper:
 				}
 			)
 
-			raise UserNotParticipantInChatException("User not participant in chat")
+			raise AccessDeniedException("User not participant in chat")
 
 		return is_participant
 
@@ -95,7 +92,7 @@ class Helper:
 				extra={"message_id": str(messageId)}
 			)
 
-			raise MessageNotFoundException("Message not found")
+			raise NotFoundException("Message not found")
 
 		return message
 
@@ -108,6 +105,6 @@ class Helper:
 				extra={"user_id": str(user_id)}
 			)
 
-			raise UserNotFoundException("User not found")
+			raise NotFoundException("User not found")
 
 		return user

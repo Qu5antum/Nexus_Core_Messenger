@@ -11,8 +11,7 @@ from src.database.models import User, MessageType, Message
 from src.repositories.message_repository import MessageRepository
 from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate
 from src.exception_handlers.db_exception import DatabaseException
-from src.exception_handlers.message_exception import MessageNotFoundException
-from src.exception_handlers.chat_exception import ChatNotFoundException
+from src.exception_handlers.not_found_exception import NotFoundException
 from .helper import Helper
 from src.publisher.chat_publisher import ChatPublisher
 from src.redis.redis_service import RedisService
@@ -21,7 +20,6 @@ from .file_service import FileService
 from .message_attachment_service import MessageAttachmentService
 from src.repositories.chat_repository import ChatRepository
 from src.repositories.chat_participant_repository import ChatParticipantRepository
-from src.exception_handlers.not_found_exception import NotFoundException
 
 logger = logging.getLogger("message")
 
@@ -188,7 +186,7 @@ class MessageService:
                 }
             )
 
-            return MessageNotFoundException("Message not found")
+            return NotFoundException("Message not found")
 
         try:
             data = message_update.model_dump(exclude_unset=True)
@@ -250,7 +248,7 @@ class MessageService:
                 }
             )
 
-            raise MessageNotFoundException("Message not found")
+            raise NotFoundException("Message not found")
 
         await self.attachment_service.delete_files_in_attachments(message_id=message_id)
 
@@ -408,7 +406,7 @@ class MessageService:
                 }
             )
 
-            raise MessageNotFoundException("Message not found")
+            raise NotFoundException("Message not found")
 
         is_exists = await self.chat_repo.is_chats_exists_by_multiple_ids(
             chat_ids=unique_chat_ids, 
@@ -424,7 +422,7 @@ class MessageService:
                 }
             )
 
-            raise ChatNotFoundException("Some chats does not exists")
+            raise NotFoundException("Some chats does not exists")
 
         try:
             new_messages = []

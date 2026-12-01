@@ -9,7 +9,7 @@ from src.api.schemas.token_schema import TokenPayload
 from src.auth.jwt_handler import JWTHandler
 from src.auth.jwt_bearer import CurrentUser
 from src.exception_handlers.user_exceptions import UnauthorizedException
-from src.exception_handlers.user_exceptions import UserNotFoundException
+from src.exception_handlers.not_found_exception import NotFoundException
 
 logger = logging.getLogger("dependency")
 
@@ -40,7 +40,7 @@ async def get_current_user(
             "User not found by id",
             extra={"user_id": str(user_id)}
         )
-        raise UserNotFoundException("User not found")
+        raise NotFoundException("User not found")
 
     logger.info("Successfull response of user")
 

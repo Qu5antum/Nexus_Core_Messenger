@@ -14,8 +14,8 @@ from src.repositories.chat_repository import ChatRepository
 from src.repositories.user_repository import UserRepository
 from src.repositories.chat_participant_repository import ChatParticipantRepository
 from src.repositories.message_repository import MessageRepository
-from src.exception_handlers.user_exceptions import UserNotFoundException, SelfActionNotAllowedException
-from src.exception_handlers.chat_exception import ChatIsNotGroupException, InvalidChatCreationException, ChatParticipantNotFoundException
+from src.exception_handlers.bad_request_exception import BadRequestException
+from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.file_exception import FileNotFoundException
 from .helper import Helper
@@ -57,7 +57,7 @@ class ChatService:
 				extra={"phone_number": phone_number}
 			)
 
-			raise UserNotFoundException("User not found")
+			raise NotFoundException("User not found")
 
 		if user_id == current_user.id:
 			logger.warning(
@@ -65,7 +65,7 @@ class ChatService:
 				extra={"user_id": str(current_user.id)}
 			)
 
-			raise InvalidChatCreationException("User can't create private chat for yourself")
+			raise BadRequestException("User can't create private chat for yourself")
 
 		chat_participant = await self.chat_participant_repo.get_private_chat_of_two_user(
 			user_id=user_id,
@@ -110,7 +110,7 @@ class ChatService:
 	
 			return new_private_chat
 
-		except IntegrityError as e:
+		except (SQLAlchemyError, IntegrityError) as e:
 			await self.session.rollback()
 
 			logger.error(
@@ -193,7 +193,7 @@ class ChatService:
 				extra={"chat_id": str(chatId)}
 			)
 
-			raise ChatIsNotGroupException("This chat is not group you can't edit it")
+			raise BadRequestException("This chat is not group you can't edit it")
 
 		await self.helper.get_owner_or_403(ownerId=user.id, chatId=chatId)
 
@@ -262,7 +262,7 @@ class ChatService:
 				extra={"chat_id": str(chatId)}
 			)
 
-			raise ChatIsNotGroupException("Chat is private you can't delete it")
+			raise BadRequestException("Chat is private you can't delete it")
 		
 		await self.helper.get_owner_or_403(ownerId=user.id, chatId=chatId)
 
@@ -443,7 +443,7 @@ class ChatService:
 				extra={"user_id": str(current_user_id)}
 			)
 
-			raise SelfActionNotAllowedException("User can't get own common groups")
+			raise BadRequestException("User can't get own common groups")
 
 		cache_key = self._get_common_chats_of_user_cache_key(current_user_id)
 
@@ -491,7 +491,7 @@ class ChatService:
 				}
 			)
 
-			raise ChatParticipantNotFoundException("Participant not found in chat")
+			raise NotFoundException("Participant not found in chat")
 		
 		particpant.last_read_at = datetime.now(timezone.utc)
 
@@ -512,7 +512,7 @@ class ChatService:
 				}
 			)
 
-			raise ChatParticipantNotFoundException("Participant not found in chat")
+			raise NotFoundException("Participant not found in chat")
 
 		if not particpant.last_read_at:
 			messages_count = await self.message_repo.get_unread_messages_count_in_chat_of_user(

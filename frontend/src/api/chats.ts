@@ -72,42 +72,25 @@ export const updateChat = (
 ) => {
     const formData = new FormData()
 
-    if (data.title !== undefined) {
-        formData.append(
-            'title',
-            data.title
-        )
+    if (data.title !== undefined && data.title !== null) {
+        formData.append('title', data.title)
     }
 
-    if (data.description !== undefined) {
-        formData.append(
-            'description',
-            data.description
-        )
+    if (data.description !== undefined && data.description !== null) {
+        formData.append('description', data.description)
     }
 
-    if (data.owner_id !== undefined) {
-        formData.append(
-            'owner_id',
-            data.owner_id
-        )
+    if (data.owner_id !== undefined && data.owner_id !== null) {
+        formData.append('owner_id', String(data.owner_id))
     }
 
     if (data.file) {
-        formData.append(
-            'file',
-            data.file
-        )
+        formData.append('file', data.file, data.file.name)
     }
 
     return api
-        .put(
-            `/api/chat/${chatId}/chat_update`,
-            formData
-        )
-        .then(
-            (r) => r.data
-        )
+        .patch(`/api/chat/${chatId}/chat_update`, formData)
+        .then(r => r.data)
 }
 
 export const getChatAvatar = async (

@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from src.database.db import AsyncSession
 from .helper import Helper
 from src.repositories.message_attachment_repository import MessageAttachmentRepository
-from src.exception_handlers.message_exception import MessageAttachmentNotFoundException
+from src.exception_handlers.not_found_exception import NotFoundException
 from .file_service import FileService
 
 logger = logging.getLogger("attachment")
@@ -31,7 +31,7 @@ class MessageAttachmentService:
                 extra={"attachment_id": str(attachment_id)}
             )
 
-            raise MessageAttachmentNotFoundException("Message attachment not found")
+            raise NotFoundException("Message attachment not found")
 
         if attachment.message.chat_id != chat_id:
             logger.warning(
@@ -42,7 +42,7 @@ class MessageAttachmentService:
                 }
             )
 
-            raise MessageAttachmentNotFoundException("Message attachment not found")
+            raise NotFoundException("Message attachment not found")
 
         file_path = attachment.file_key
 

@@ -47,27 +47,20 @@ export type UpdateProfileData = {
     avatarFile?: File | null
 }
 
+export const updateProfile = (data: UpdateProfileData) => {
+    const formData = new FormData()
 
-export const updateProfile = (
-    data: UpdateProfileData
-) => {
-    const formData =
-        new FormData()
+    if (data.username !== undefined) {
+        formData.append('username', data.username)
+    }
 
-    formData.append(
-        'username',
-        data.username || ''
-    )
+    if (data.phoneNumber !== undefined) {
+        formData.append('phone_number', data.phoneNumber)
+    }
 
-    formData.append(
-        'phone_number',
-        data.phoneNumber || ''
-    )
-
-    formData.append(
-        'description',
-        data.description || ''
-    )
+    if (data.description !== undefined) {
+        formData.append('description', data.description)
+    }
 
     if (data.avatarFile) {
         formData.append(
@@ -78,13 +71,8 @@ export const updateProfile = (
     }
 
     return api
-        .put(
-            '/api/user/update/profile',
-            formData
-        )
-        .then(
-            response => response.data
-        )
+        .patch('/api/user/update/profile', formData)
+        .then(response => response.data)
 }
 
 

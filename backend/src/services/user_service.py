@@ -5,13 +5,12 @@ from fastapi import UploadFile
 from fastapi.responses import FileResponse
 from pathlib import Path
 import json
-from datetime import datetime
 
 from src.database.db import AsyncSession
 from src.api.schemas.user_schema import UserOut, UserUpdate
 from src.repositories.user_repository import UserRepository
-from src.exception_handlers.user_exceptions import UserNotFoundException
 from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.file_service import FileService
 from .helper import Helper
 from src.exception_handlers.file_exception import FileNotFoundException
@@ -32,6 +31,10 @@ class UserService:
     def _get_user_by_id_cache_key(user_id: UUID) -> str:
         return f"user:{user_id}"
 
+    @staticmethod
+    def _get_user_profile_by_id_cache_key(current_user_id: UUID) -> str:
+        return f"user:profile:{current_user_id}"
+
     async def get_user_by_phone_number(self, phone_number: str) -> UserOut:
         user = await self.user_repo.get_user_by_phone_number(phone_number=phone_number)
 
@@ -41,13 +44,13 @@ class UserService:
                 extra={"phone_number": phone_number}
             )
 
-            return UserNotFoundException("User not found")
+            return NotFoundException("User not found")
 
         logger.info("Successful response of user")
 
         return user
 
-    async def get_user_by_id(self, user_id: UUID) -> UserOut:
+    async def get_user_profile_by_id(self, user_id: UUID) -> UserOut:
         cache_key = self._get_user_by_id_cache_key(user_id)
 
         cached_data = await self.redis.get(cache_key)
@@ -68,6 +71,30 @@ class UserService:
         )
 
         logger.info(f"Successful response of user by id, user_id: {user_id}")
+
+        return response
+
+    async def get_current_user_profile(self, current_user_id: UUID) -> UserOut:
+        cache_key = self._get_user_profile_by_id_cache_key(current_user_id)
+
+        cached_data = await self.redis.get(cache_key)
+
+        if cached_data:
+            logger.info(f"User fetched from redis: {current_user_id}")
+
+            return UserOut.model_validate(json.loads(cached_data))
+
+        user = await self.helper.get_user_obj_or_404(current_user_id)
+
+        response = UserOut.model_validate(user)
+
+        await self.redis.set(
+            cache_key,
+            response.model_dump_json(),
+            expire_seconds=300
+        )
+
+        logger.info(f"Successful response of user by id, user_id: {current_user_id}")
 
         return response
 
@@ -98,6 +125,7 @@ class UserService:
             await self.user_repo.update(id=current_user_id, data=data)
 
             await self.redis.delete(self._get_user_by_id_cache_key(current_user_id))
+            await self.redis.delete(self._get_user_profile_by_id_cache_key(current_user_id))
 
             logger.info(f"User removed from redis cache key, user_id: {current_user_id}")
 
