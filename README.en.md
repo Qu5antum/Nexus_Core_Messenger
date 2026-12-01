@@ -1,166 +1,148 @@
-# 💬 Messenger Service
+# Messenger Service
 
-Full-stack messaging app built with FastAPI and React, supporting private and group chats, user profiles, media attachments, real-time updates, and role-based access.
+A full-stack messaging application built with **FastAPI + React**, supporting private and group chats, text and media messages, forwarding, search, read status, and real-time WebSocket events.
 
----
+> The application interface is currently in Russian.
 
-## 📋 Table of Contents
+## Table of Contents
 
 - [Features](#features)
 - [Tech Stack](#tech-stack)
-- [Requirements](#requirements)
-- [Quick Start](#quick-start)
-- [Configuration](#configuration)
-- [Project Structure](#project-structure)
-- [Main API Endpoints](#main-api-endpoints)
-- [Usage](#usage)
 - [Architecture](#architecture)
-- [Troubleshooting](#troubleshooting)
+- [Project Structure](#project-structure)
+- [Quick Start with Docker](#quick-start-with-docker)
+- [Configuration](#configuration)
+- [Local Development](#local-development)
+- [Main API Routes](#main-api-routes)
+- [Redis and Caching](#redis-and-caching)
+- [WebSocket and Real-time Events](#websocket-and-real-time-events)
+- [Data Model](#data-model)
+- [Testing and Troubleshooting](#testing-and-troubleshooting)
 
----
+## Features
 
-## 🚀 Features
+### Accounts and users
 
-### Authentication and profiles
-- 🔐 JWT authentication with access and refresh tokens
-- 👤 Registration and login by phone number and password
-- 🪪 Roles: `USER` and `ADMIN`
-- 📝 Profile editing and personal description
-- 🖼️ User avatar upload and display
-- 👀 Last online tracking via `last_seen_at`
+- Registration and login by username and password.
+- OAuth2-compatible form body for login.
+- JWT access and refresh tokens.
+- `USER` and `ADMIN` roles.
+- View and edit a profile: username, description, and phone number.
+- Upload a user avatar and fetch avatars by user ID.
+- Track `last_seen_at` and receive online/offline events through WebSocket.
+- Find users by phone number.
+- View common group chats with another user.
 
 ### Chats
-- 💬 Private chats between two users
-- 👫 Group chats with participants
-- ➕ Add and remove chat participants
-- 🏷️ Edit group name, description, and avatar
-- 🗂️ View common chats between users
-- 🚫 Leave a chat and delete group chats
 
-### Messages and attachments
-- 📨 Text messages
-- 🖼️ Image, video, audio, and file attachments
-- ✏️ Message editing
-- 🗑️ Message deletion
-- 🔎 Search messages within a chat
-- 📎 Attachment handling through dedicated endpoints
+- Private chats created by the other user's phone number.
+- Group chats with title, description, and avatar.
+- Edit chat properties and transfer ownership.
+- Add and remove participants by phone number or participant UUID.
+- View chat participants.
+- Leave a chat.
+- Delete a chat through owner/user permissions or a dedicated admin route.
+- Chat list with an unread-message count.
+- Mark individual chats as read.
 
-### Real-time events
-- 🔔 WebSocket-based real-time communication
-- 📡 Redis Pub/Sub for message distribution
-- ⚡ Live chat and inbox updates without page reload
-- 🧠 Redis caching for selected requests
+### Messages
 
-### Administration
-- 🛡️ Admin endpoint for deleting chats
-- 👑 Role-based separation for users and admins
+- Text messages.
+- Images, videos, regular files, and browser voice recordings.
+- Edit and delete messages created by the current user.
+- Search message text within a chat.
+- Forward one message to multiple chats.
+- Forwarded-message label and edit timestamp.
+- Sending and read indicators in the UI.
+- Attachment downloads through a dedicated endpoint.
 
----
+### Interface
 
-## 🛠️ Tech Stack
+- Two-column layout: chat list and conversation area.
+- Login, registration, and profile pages.
+- Chat search in the sidebar.
+- Private and group chat creation.
+- Edit and delete chat controls.
+- Selected-file preview.
+- Voice recording with `MediaRecorder` and a duration timer.
+- Render images, video, audio, and file download links.
+- Automatic scroll to the latest message.
+
+### Infrastructure
+
+- PostgreSQL 15 for persistent data.
+- Redis 7 for Pub/Sub, TTL caching, and counters.
+- Automatic Alembic migrations at backend container startup.
+- Docker Compose for the complete application.
+- Nginx for the built React application.
+- HTTP request logging middleware.
+- Structured FastAPI exception handlers.
+
+## Tech Stack
 
 ### Backend
-- **FastAPI** — application server
-- **SQLAlchemy** — ORM
-- **PostgreSQL** — database
-- **Redis** — pub/sub and caching
-- **Alembic** — migrations
-- **Pydantic** — validation
-- **Python 3.11**
+
+- Python 3.12 in the Docker image
+- FastAPI 0.136
+- SQLAlchemy 2.0 with async `asyncpg`
+- PostgreSQL 15
+- Pydantic 2 and Pydantic Settings
+- python-jose for JWT
+- Passlib + Argon2 for passwords
+- Redis 8 async client
+- Alembic
+- Uvicorn
+- WebSockets
 
 ### Frontend
-- **React 19** — UI
-- **TypeScript** — typed JavaScript
-- **React Router** — routing
-- **Axios** — HTTP client
-- **Vite** — frontend build tool
-- **Node.js 20**
+
+- React 19
+- TypeScript 6
+- React Router 6
+- Axios
+- Vite 8
+- Node.js 20
+- Nginx for the production build
 
 ### DevOps
-- **Docker** — containerization
-- **Docker Compose** — running the full stack
 
----
+- Docker
+- Docker Compose
+- PostgreSQL 15 Alpine
+- Redis 7 Alpine
 
-## 📦 Requirements
+## Architecture
 
-- Docker 20.10+
-- Docker Compose 2.0+
-- For local development: Python 3.11, Node.js 20, PostgreSQL 15, Redis 7
-
----
-
-## 🚀 Quick Start
-
-### 1) Clone the repository
-```bash
-git clone <repository-url>
-cd Messenger_Service
+```text
+React / TypeScript / Vite
+        | HTTP REST
+        | WebSocket
+        v
+FastAPI
+  |- API endpoints
+  |- services
+  |- repositories
+  |- auth / JWT
+  |- WebSocket manager
+  |- Redis publisher/subscriber
+        |
+        +-----------------> Redis Pub/Sub and cache
+        |
+        v
+   PostgreSQL
 ```
 
-### 2) Create `.env`
-```env
-DB_USER=postgres
-DB_PASS=postgres
-DB_NAME=chat_sevice
-DB_HOST=db
-DB_PORT=5432
+The backend is divided into layers:
 
-REDIS_URL=redis://redis:6379/0
+1. **Endpoints** accept HTTP/WebSocket requests and validate parameters.
+2. **Schemas** define Pydantic input and response models.
+3. **Services** implement chat, message, participant, file, and profile business logic.
+4. **Repositories** encapsulate async SQLAlchemy database operations.
+5. **Redis/WebSocket** distribute real-time events and maintain online presence.
 
-SECRET_KEY=your-secret-key-change-me
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
+REST requests persist data in PostgreSQL. Message events are published to Redis, while a subscriber forwards them to connected WebSocket clients.
 
-APP_NAME=Chat_service
-DEBUG=True
-```
-
-### 3) Start with Docker Compose
-```bash
-docker compose up --build
-```
-
-### 4) Access the app
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- Swagger: http://localhost:8000/docs
-- ReDoc: http://localhost:8000/redoc
-
----
-
-## ⚙️ Configuration
-
-Key environment variables:
-
-```env
-# PostgreSQL
-DB_HOST=db
-DB_PORT=5432
-DB_USER=postgres
-DB_PASS=postgres
-DB_NAME=chat_sevice
-
-# Redis
-REDIS_URL=redis://redis:6379/0
-
-# JWT
-SECRET_KEY=your-secret-key-change-me
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
-
-# App
-APP_NAME=Chat_service
-DEBUG=True
-```
-
-> In production, change `SECRET_KEY` and restrict CORS and admin access.
-
----
-
-## 📁 Project Structure
+## Project Structure
 
 ```text
 Messenger_Service/
@@ -169,14 +151,6 @@ Messenger_Service/
 │   │   ├── api/
 │   │   │   ├── dependencies/
 │   │   │   ├── endpoints/
-│   │   │   │   ├── auth_endpoint.py
-│   │   │   │   ├── user_endpoint.py
-│   │   │   │   ├── chat_endpoint.py
-│   │   │   │   ├── chat_participant_endpoint.py
-│   │   │   │   ├── message_endpoint.py
-│   │   │   │   ├── message_attachment_endpoint.py
-│   │   │   │   ├── admin_endpoints.py
-│   │   │   │   └── websocket_endpoint.py
 │   │   │   └── schemas/
 │   │   ├── auth/
 │   │   ├── core/
@@ -188,692 +162,444 @@ Messenger_Service/
 │   │   ├── repositories/
 │   │   ├── services/
 │   │   ├── subscriber/
-│   │   ├── websocket/
-│   │   ├── main.py
-│   │   └── ...
+│   │   └── websocket/
 │   ├── migrations/
+│   ├── avatars/
 │   ├── requirements.txt
 │   ├── Dockerfile
 │   └── alembic.ini
-│
 ├── frontend/
 │   ├── src/
 │   │   ├── api/
-│   │   ├── pages/
-│   │   ├── App.tsx
-│   │   ├── AuthContext.tsx
-│   │   ├── RequireAuth.tsx
-│   │   ├── main.tsx
-│   │   └── ...
+│   │   ├── components/chat/
+│   │   └── pages/
+│   ├── public/
 │   ├── package.json
-│   ├── vite.config.ts
-│   ├── Dockerfile
-│   └── index.html
-│
+│   └── nginx.conf
+├── uploads/
+│   ├── images/
+│   ├── videos/
+│   └── voices/
 ├── docker-compose.yml
 ├── README.md
-├── README.en.md
-└── uploads/
+└── README.en.md
 ```
 
----
+## Quick Start with Docker
 
-## 📚 Main API Endpoints
+### Requirements
 
-### Authentication
+- Docker 20.10+
+- Docker Compose 2.0+
 
-#### Register
-```http
-POST /api/user/register
-Content-Type: application/json
+### Start
 
-{
-  "username": "alice",
-  "phone_number": "+1234567890",
-  "password": "securepass",
-  "role": "user"
-}
+```bash
+git clone <repository-url>
+cd Messenger_Service
+
+# Create a .env file using the example below
+docker compose up --build
 ```
 
-#### Login
-```http
-POST /api/user/login
-Content-Type: application/x-www-form-urlencoded
+Service URLs:
 
-username=alice&password=securepass
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:3000 |
+| Backend API | http://localhost:8000 |
+| Swagger UI | http://localhost:8000/docs |
+| ReDoc | http://localhost:8000/redoc |
+| PostgreSQL | localhost:5432 |
+| Redis | localhost:6379 |
+
+The backend container runs `alembic upgrade head` before starting Uvicorn.
+
+## Configuration
+
+Docker Compose reads `.env`. Minimal example:
+
+```env
+DB_HOST=db
+DB_PORT=5432
+DB_USER=postgres
+DB_PASS=postgres
+DB_NAME=chat_sevice
+
+REDIS_URL=redis://redis:6379/0
+
+SECRET_KEY=replace-this-with-a-long-random-secret
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+REFRESH_TOKEN_EXPIRE_DAYS=7
+
+APP_NAME=Chat_service
+DEBUG=True
 ```
 
-#### Refresh token
-```http
-POST /api/user/refresh?token=<refresh_token>
+Compose has default values, so `.env` is optional for a local prototype. In production, replace the database password and `SECRET_KEY`, restrict CORS, and protect administrative credentials.
+
+The frontend build can receive an external API URL through `VITE_API_URL`. The default is `http://localhost:8000`.
+
+```bash
+VITE_API_URL=http://localhost:8000 docker compose up --build
 ```
 
-### Users
-
-#### Current user profile
-```http
-GET /api/user/profile
-Authorization: Bearer <access_token>
-```
-
-#### Update profile and avatar
-```http
-PUT /api/user/update/profile
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-Fields: `username`, `phone_number`, `description`, `avatar_upload_file`
-
-#### Get user avatar
-```http
-GET /api/user/{user_id}/avatar
-Authorization: Bearer <access_token>
-```
-
-#### Get last seen
-```http
-GET /api/user/{user_id}/last_seen
-Authorization: Bearer <access_token>
-```
-
-### Chats
-
-#### Create private chat
-```http
-POST /api/chat/private_chat/create?phone_number=+1234567890
-Authorization: Bearer <access_token>
-```
-
-#### Create group chat
-```http
-POST /api/chat/group_chat/create
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-Fields: `title`, `description`, `file`
-
-#### Get all chats
-```http
-GET /api/chat/all
-Authorization: Bearer <access_token>
-```
-
-#### Update group chat
-```http
-PUT /api/chat/{chat_id}/chat_update
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-#### Delete chat
-```http
-DELETE /api/chat/{chat_id}/delete
-Authorization: Bearer <access_token>
-```
-
-#### Common chats between users
-```http
-GET /api/user/{user_id}/chat/all
-Authorization: Bearer <access_token>
-```
-
-### Chat participants
-
-#### Add participant to group
-```http
-POST /api/chat/{chat_id}/add_participant?phone_number=+1234567890
-Authorization: Bearer <access_token>
-```
-
-#### Get participants
-```http
-GET /api/chat/{chat_id}/participants
-Authorization: Bearer <access_token>
-```
-
-#### Remove participant
-```http
-DELETE /api/chat/{chat_id}/participant/{user_id}/remove_participant
-Authorization: Bearer <access_token>
-```
-
-#### Leave chat
-```http
-DELETE /api/chat/{chat_id}/leave
-Authorization: Bearer <access_token>
-```
-
-### Messages
-
-#### Send message
-```http
-POST /api/chat/{chat_id}/message/send
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-Fields: `message`, `file`
-
-#### Get messages in chat
-```http
-GET /api/chat/{chat_id}/messages
-Authorization: Bearer <access_token>
-```
-
-#### Search messages by text
-```http
-GET /api/chat/{chat_id}/message/search_message?messageText=hello
-Authorization: Bearer <access_token>
-```
-
-#### Edit message
-```http
-PUT /api/chat/{chat_id}/message/{message_id}/update
-Authorization: Bearer <access_token>
-```
-
-#### Delete message
-```http
-DELETE /api/chat/{chat_id}/message/{message_id}/delete
-Authorization: Bearer <access_token>
-```
-
-### WebSocket
-
-```javascript
-const token = localStorage.getItem('access_token')
-const socket = new WebSocket(`ws://localhost:8000/api/ws?token=${token}`)
-
-socket.onmessage = (event) => {
-  const payload = JSON.parse(event.data)
-  console.log(payload)
-}
-```
-
-### Administration
-
-```http
-DELETE /api/admin/chat/{chat_id}
-Authorization: Bearer <admin_token>
-```
-
----
-
-## 💻 Usage
-
-### Registration and login
-1. Open http://localhost:3000
-2. Go to login or register page
-3. Create an account with username, phone number, and password
-4. After login, you will see the chat list
-
-### Creating chats
-- Private chat: use the other user's phone number
-- Group chat: enter a title and optionally upload a group avatar
-
-### Profile operations
-- Edit username, description, and phone number
-- Upload or change avatar
-- View other users and common chats
-
-### Messaging
-- Send text messages
-- Send media attachments (images, video, audio, files)
-- Search, edit, and delete messages
-
-### Online status
-- User status is updated through WebSocket
-- `last_seen_at` is available for each user
-
----
-
-## 🏗️ Architecture
-
-```text
-┌─────────────────────────────┐
-│      React Frontend         │
-│  pages, auth, chat UI      │
-└──────────────┬──────────────┘
-               │ HTTP / WebSocket
-┌──────────────▼──────────────┐
-│     FastAPI Backend         │
-│  Auth / Users / Chats       │
-│  Messages / Attachments     │
-│  WebSocket / Admin          │
-└──────────────┬──────────────┘
-               │
-┌──────────────▼──────────────┐
-│      SQLAlchemy + PG        │
-│  users, chats, messages     │
-│  participants, attachments  │
-└──────────────┬──────────────┘
-               │
-┌──────────────▼──────────────┐
-│         Redis               │
-│   Pub/Sub + cache + events  │
-└─────────────────────────────┘
-```
-
-### Data flow
-1. The frontend calls a REST endpoint in FastAPI.
-2. The service handles business logic and access rules.
-3. Data is stored in PostgreSQL.
-4. Real-time events are published through Redis.
-5. Clients receive updates through WebSocket and refresh the UI.
-
----
-
-## 🔧 Local development
+## Local Development
 
 ### Backend
+
+The backend uses `DB_HOST`. For a local run outside Docker, set `DB_HOST=localhost`.
+
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
+
+set DB_HOST=localhost
+set DB_PORT=5432
+set DB_USER=postgres
+set DB_PASS=postgres
+set DB_NAME=chat_sevice
+set REDIS_URL=redis://localhost:6379/0
+set SECRET_KEY=local-development-secret
+
 alembic upgrade head
 uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 ### Frontend
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
----
+The Vite development server normally uses port 5173. Production build commands:
 
-## 🐛 Troubleshooting
-
-### Containers do not start
 ```bash
-docker compose ps
-docker compose logs -f
+npm run lint
+npm run build
+npm run preview
 ```
 
-### Database issues
-```bash
-docker compose logs db
-```
+## Main API Routes
 
-### WebSocket is not working
-- Check the `token` query parameter
-- Ensure Redis is running
-- Confirm the backend is available on port 8000
+All protected routes require:
+`Authorization: Bearer <access_token>`.
 
-### Files are not uploaded
-- Check the `uploads/` directory
-- Make sure the MIME type is supported by the app
+### Authentication
 
----
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/user/register` | Register |
+| `POST` | `/api/user/login` | Login |
+| `POST` | `/api/user/refresh?token=<refresh_token>` | Refresh token |
 
-## 📌 Notes
+Registration uses JSON:
 
-- The project relies on `multipart/form-data` for avatars and media uploads.
-- Real-time events and selected data caching are handled through Redis.
-- This README can be extended as new modules, roles, or integrations are added.
-
----
-
-## 📄 License
-
-MIT License
-
-#### User Registration
-```http
-POST /api/user/register
-Content-Type: application/json
-
+```json
 {
-  "username": "john_doe",
+  "username": "alice",
   "phone_number": "+1234567890",
-  "password": "securepassword",
+  "password": "secure-password",
+  "confirm_password": "secure-password",
   "role": "user"
 }
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "username": "john_doe",
-  "phone_number": "+1234567890",
-  "role": "user",
-  "created_at": "2024-01-01T00:00:00"
-}
 ```
 
-#### Login
-```http
-POST /api/user/login
-Content-Type: application/x-www-form-urlencoded
+Login accepts form fields `username` and `password`.
 
-username=john_doe&password=securepassword
+### Users
 
-Response: 200 OK
-{
-  "access_token": "eyJ0eXAiOiJKV1QiLCJhbGc...",
-  "refresh_token": "eyJ0eXAiOiJKV1QiLCJhbGc...",
-  "token_type": "bearer"
-}
-```
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/api/user/profile` | Current-user profile |
+| `PUT` | `/api/user/update/profile` | Update profile and avatar |
+| `GET` | `/api/user` | Find a user by phone number |
+| `GET` | `/api/user/{user_id}/profile` | User profile |
+| `GET` | `/api/user/avatar` | Current-user avatar |
+| `GET` | `/api/user/{user_id}/avatar` | Another user's avatar |
 
-#### Dummy Login (Demo)
-```http
-POST /api/user/dummyLogin
-Content-Type: application/json
-
-{
-  "role": "user"
-}
-
-Response: 200 OK
-{
-  "access_token": "...",
-  "token_type": "bearer"
-}
-```
+Profile updates accept `multipart/form-data`:
+`username`, `phone_number`, `description`, `avatar_upload_file`.
 
 ### Chats
 
-#### Get All User Chats
-```http
-GET /api/chat/all
-Authorization: Bearer <access_token>
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/chat/private_chat/create?phone_number=...` | Create private chat |
+| `POST` | `/api/chat/group_chat/create` | Create group |
+| `GET` | `/api/chat/all` | Chat list |
+| `GET` | `/api/chat/{chat_id}` | Chat details |
+| `PUT` | `/api/chat/{chat_id}/chat_update` | Edit chat |
+| `DELETE` | `/api/chat/{chat_id}/delete` | Delete chat |
+| `GET` | `/api/user/{user_id}/chat/all` | Common chats with a user |
+| `PUT` | `/api/chat/{chat_id}/read` | Mark chat as read |
+| `GET` | `/api/chat/{chat_id}/unread_messages` | Unread count |
+| `GET` | `/api/chat/{chat_id}/avatar` | Chat avatar |
 
-Response: 200 OK
-[
-  {
-    "id": "uuid",
-    "title": "Group Chat",
-    "is_group": true,
-    "owner_id": "uuid",
-    "created_at": "2024-01-01T00:00:00"
+Chat creation and editing accept `multipart/form-data`:
+`title`, `description`, `owner_id`, `file`.
+
+### Participants
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/chat/{chat_id}/add_participant?phone_number=...` | Add participant |
+| `GET` | `/api/chat/{chat_id}/participants` | Participant list |
+| `DELETE` | `/api/chat/{chat_id}/participant/{participant_id}/remove_participant` | Remove participant |
+| `DELETE` | `/api/chat/{chat_id}/leave` | Leave chat |
+
+### Messages and attachments
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/chat/{chat_id}/message/send` | Send text or file |
+| `GET` | `/api/chat/{chat_id}/messages` | Get messages |
+| `GET` | `/api/message/{message_id}` | Get a message |
+| `PUT` | `/api/chat/{chat_id}/message/{message_id}/update` | Edit message |
+| `DELETE` | `/api/chat/{chat_id}/message/{message_id}/delete` | Delete message |
+| `GET` | `/api/chat/{chat_id}/message/search_message?messageText=...` | Search |
+| `POST` | `/api/chat/message/{message_id}/forward_message` | Forward to chats |
+| `GET` | `/api/chat/{chat_id}/attachment/{attachment_id}` | Download attachment |
+
+Sending accepts `multipart/form-data`:
+
+```text
+message=<text>
+file=<image, video, audio, or regular file>
+```
+
+Forwarding accepts a JSON array of chat UUIDs:
+
+```json
+{
+  "chat_ids": ["550e8400-e29b-41d4-a716-446655440000"]
+}
+```
+
+### Administration
+
+| Method | Route | Purpose |
+|---|---|---|
+| `DELETE` | `/api/admin/chat/{chat_id}` | Delete any chat as an `ADMIN` |
+
+The complete live route list is available in Swagger UI at `/docs`.
+
+## Redis and Caching
+
+Redis has two related responsibilities in the application:
+
+1. **Caching read results.** Service classes store JSON representations of users, chats, participants, and messages with a 300-second TTL.
+2. **Pub/Sub transport for real-time events.** After a message is created, the backend publishes an event to a channel named `chat:<chat_id>`. A background subscriber forwards the event to connected WebSocket clients.
+
+`RedisService` uses an asynchronous redis-py connection pool and initializes the connection lazily on the first Redis operation. In Docker, Redis listens on `redis://redis:6379/0` and starts with AOF persistence.
+
+### Cached data
+
+| Key | Purpose | TTL |
+|---|---|---:|
+| `chat:<chat_id>:messages` | Chat message list | 300 seconds |
+| `message:<message_id>` | Message by ID | 300 seconds |
+| `chat:<chat_id>:user:<user_id>` | Chat data specific to a user | 300 seconds |
+| `chats:<user_id>` | User chat list | 300 seconds |
+| `participants:<chat_id>` | Chat participant list | 300 seconds |
+| `user:<user_id>` | User profile | 300 seconds |
+| `common_chats:<current_user_id>` | Chats common with another user | 300 seconds |
+
+Read operations use a cache-aside pattern:
+
+```text
+1. The service builds a key from the entity type and ID.
+2. Redis is queried with GET.
+3. On a hit, JSON is validated through a Pydantic schema and returned.
+4. On a miss, PostgreSQL is queried.
+5. The result is serialized to JSON and stored in Redis for 300 seconds.
+```
+
+Mutating operations invalidate affected cache keys. Sending, editing, deleting, or forwarding a message removes the chat-message cache. Profile updates remove the user-profile cache. Participant changes remove participant and affected chat-list caches. Chat updates remove chat and affected user-chat caches.
+
+Redis is not the system of record. PostgreSQL stores all entities and is queried after cache misses. A Redis restart removes cached values but cannot lose persistent application data.
+
+### Pub/Sub event format
+
+The channel is specific to a chat:
+
+```text
+chat:<chat_id>
+```
+
+Events are JSON-encoded before publication:
+
+```json
+{
+  "type": "message_created",
+  "chat_id": "550e8400-e29b-41d4-a716-446655440000",
+  "data": {
+    "id": "6c2bb0d2-2be9-4b78-a835-e61e2b6ff8fd",
+    "chat_id": "550e8400-e29b-41d4-a716-446655440000",
+    "sender_id": "29b82698-f5ee-475a-bdec-8d7a3795f3cb",
+    "text": "Hello!",
+    "sent_at": "2026-12-01T18:47:06Z"
   }
-]
-```
-
-#### Create Private Chat
-```http
-POST /api/chat/private_chat/create?phone_number=+1234567890
-Authorization: Bearer <access_token>
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "is_group": false,
-  "created_at": "2024-01-01T00:00:00"
 }
 ```
 
-#### Create Group Chat
-```http
-POST /api/chat/group_chat/create
-Authorization: Bearer <access_token>
-Content-Type: application/json
+The currently implemented event handler type is `message_created`. The subscriber contains reserved branches for `message_updated`, `message_deleted`, and `typing`, but those event types are not currently published.
 
-{
-  "title": "My Group",
-  "description": "Group description",
-  "avatar": "https://...",
-  "is_group": true
-}
+## WebSocket and Real-time Events
 
-Response: 201 Created
-{
-  "id": "uuid",
-  "title": "My Group",
-  "is_group": true,
-  "owner_id": "uuid",
-  "created_at": "2024-01-01T00:00:00"
-}
-```
+### Connection
 
-### Messages
+Connect with the access token as a query parameter:
 
-#### Send Message
-```http
-POST /api/chat/{chat_id}/message/send
-Authorization: Bearer <access_token>
-Content-Type: application/json
-
-{
-  "text": "Hello, World!"
-}
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "chat_id": "uuid",
-  "sender_id": "uuid",
-  "text": "Hello, World!",
-  "created_at": "2024-01-01T00:00:00"
-}
-```
-
-#### Get Messages from Chat
-```http
-GET /api/chat/{chat_id}/messages
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-[
-  {
-    "id": "uuid",
-    "chat_id": "uuid",
-    "sender_id": "uuid",
-    "text": "Hello, World!",
-    "created_at": "2024-01-01T00:00:00"
-  }
-]
-```
-
-### Chat Participants
-
-#### Add Participant
-```http
-POST /api/chat/{chat_id}/add_participant?phone_number=+1234567890
-Authorization: Bearer <access_token>
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "chat_id": "uuid",
-  "user_id": "uuid",
-  "joined_at": "2024-01-01T00:00:00"
-}
-```
-
-#### Get Chat Participants
-```http
-GET /api/chat/{chat_id}/participants
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-[
-  {
-    "id": "uuid",
-    "user_id": "uuid",
-    "username": "john_doe",
-    "joined_at": "2024-01-01T00:00:00"
-  }
-]
-```
-
-#### Remove Participant
-```http
-DELETE /api/chat/{chat_id}/participant/{user_id}/remove_participant
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-```
-
-#### Leave Chat
-```http
-DELETE /api/chat/{chat_id}/leave
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-```
-
-### WebSocket
-
-#### Connect to Chat
 ```javascript
-const token = localStorage.getItem('access_token');
-const ws = new WebSocket(`ws://localhost:8000/api/ws?token=${token}`);
+const token = localStorage.getItem("access_token");
+const socket = new WebSocket(
+  `${location.protocol === "https:" ? "wss:" : "ws:"}//localhost:8000/api/ws?token=${token}`
+);
 
-ws.onmessage = (event) => {
+socket.onmessage = (event) => {
   const payload = JSON.parse(event.data);
   console.log(payload);
-  // {
-  //   "type": "message_created",
-  //   "chat_id": "uuid",
-  //   "data": { message object }
-  // }
 };
 ```
 
-#### Send Message via WebSocket
-```javascript
-const payload = {
+`WebSocketService` validates the token and calls `ConnectionManager.connect()`. FastAPI then registers the socket in an in-memory set grouped by user:
+
+```text
+user_id -> set[WebSocket]
+```
+
+A user may have several active tabs or devices. A user is considered offline only after the final active WebSocket has disconnected.
+
+### Incoming client events
+
+| Event | Purpose | Backend action |
+|---|---|---|
+| `send_message` | Send a message | Validate the chat and participant, persist in PostgreSQL, publish to Redis |
+| `ping` | Check the connection | Return `pong` |
+
+Unknown or incomplete events return a JSON payload with type `error`.
+
+Example incoming message payload:
+
+```json
+{
   "type": "send_message",
-  "chat_id": "uuid",
-  "payload": { "text": "Hello!" }
-};
-ws.send(JSON.stringify(payload));
+  "chat_id": "550e8400-e29b-41d4-a716-446655440000",
+  "payload": {
+    "text": "Hello!"
+  }
+}
 ```
 
----
+Sending a text message through REST or WebSocket uses the same `MessageService` workflow. The current WebSocket implementation cannot send multipart file attachments.
 
-## 💻 Usage
+### Outgoing server events
 
-### Web Interface
+| Event | Purpose |
+|---|---|
+| `message_created` | Deliver a new message to chat participants |
+| `user.online` | A user connected its first active socket |
+| `user.offline` | A user disconnected its final active socket |
+| `pong` | Response to an incoming `ping` |
+| `error` | Invalid event type or parameters |
 
-1. **Register:**
-   - Navigate to http://localhost:3000
-   - Click "Register"
-   - Fill in the form (username, phone, password)
-   - Click Register button
+On the first connection for a user, the server publishes a related-user online event. On the final disconnection, it updates `last_seen_at`, removes affected participant caches, and sends an offline event to related users.
 
-2. **Login:**
-   - Go to Login page
-   - Enter your credentials or use "Dummy Login"
-   - You'll be redirected to the home page
+### Complete new-message flow
 
-3. **Create Chat:**
-   - Go to "Your Chats"
-   - Click "Create Group" for a group chat
-   - Or click "Create Private Chat" and enter a phone number
-
-4. **Exchange Messages:**
-   - Select a chat from the list
-   - Enter chat ID and click "Load messages"
-   - Write a message and click Send
-   - Messages will be delivered in real-time
-
----
-
-## 🏗️ Architecture
-
-### Application Layers
-
-```
-┌─────────────────────────────────────────┐
-│      Frontend (React/TypeScript)         │
-├─────────────────────────────────────────┤
-│     HTTP/WebSocket API (FastAPI)        │
-├─────────────────────────────────────────┤
-│  Services (Business Logic) ──┐           │
-│  Repositories (Data Access)  │           │
-│  Database Models             └──────────→┤ PostgreSQL
-├─────────────────────────────────────────┤
-│  Redis Pub/Sub (Real-time messaging)   │
-├─────────────────────────────────────────┤
-│  Authentication (JWT)                   │
-└─────────────────────────────────────────┘
+```text
+REST or WebSocket
+       |
+       v
+FastAPI Endpoint / WebSocketService
+       |
+       v
+MessageService
+       |
+       +--> validate chat existence
+       +--> validate chat membership
+       +--> save an attachment if present
+       |
+       v
+PostgreSQL
+       |
+       v
+Redis Pub/Sub publish: chat:<chat_id>
+       |
+       v
+ChatSubscriber in the backend application
+       |
+       v
+Read chat participants from PostgreSQL
+       |
+       v
+ConnectionManager.send_to_user(...)
+       |
+       v
+Participants' active WebSocket sockets
 ```
 
-### Data Flow
+The frontend filters events by `chat_id` and prevents duplicate message IDs from being added twice. The subscriber reads every chat participant from PostgreSQL and sends the event to each active socket for that user.
 
-1. **REST API:**
-   - Frontend sends HTTP request
-   - FastAPI processes the request
-   - Service executes business logic
-   - Repository queries the database
-   - Response is returned to client
+### Scaling and limitations
 
-2. **Real-time Messaging:**
-   - WebSocket connection is established
-   - Client sends a message
-   - Server publishes to Redis Pub/Sub
-   - All subscribed clients receive the message
-   - Frontend updates UI in real-time
+- `ConnectionManager` stores active sockets in the memory of each backend process.
+- Redis Pub/Sub provides realtime fan-out but does not persist unread messages for offline clients.
+- Multiple backend instances require shared Redis and an appropriate Pub/Sub topology. The current Compose configuration runs one backend container.
+- When a WebSocket disconnects, the client must reconnect and reload the latest state through REST.
+- Broken sockets are removed from `ConnectionManager` after a delivery error.
 
----
+## Data Model
 
-## 🔒 Security
+Primary PostgreSQL entities:
 
-- ✅ JWT token-based authentication
-- ✅ Input validation (Pydantic)
-- ✅ CORS configuration
-- ✅ Role-based access control
-- ✅ Password hashing
-- ⚠️ Change `SECRET_KEY` in production
+- `users` — profile, password, role, avatar, and last-seen timestamp.
+- `chats` — private or group chat, owner, title, description, and avatar.
+- `chat_participants` — user/chat association, joined date, and `last_read_at`.
+- `messages` — text, message type, sender, chat, forwarding data, and sent/edited timestamps.
+- `message_attachments` — file name, MIME type, size, duration, and unique file key.
 
----
+Every entity uses UUID as a primary key. Messages and attachments are deleted cascade-style with their parent entities.
 
-## 📝 Logging
+## Testing and Troubleshooting
 
-Backend logs:
-- User authentication
-- Message and chat creation/deletion
-- Database errors
-- WebSocket connections
-- Redis operations
+Check container status:
 
-View logs (in Docker):
 ```bash
-docker-compose logs -f backend
+docker compose ps
+docker compose logs -f backend
+docker compose logs -f frontend
+docker compose logs -f db
+docker compose logs -f redis
 ```
 
----
+Check backend health:
 
-## 🐛 Troubleshooting
-
-### Problem: Containers won't start
 ```bash
-# Check container status
-docker-compose ps
-
-# View logs
-docker-compose logs -f
+curl http://localhost:8000/_info
 ```
 
-### Problem: Database connection error
+Common checks:
+
+- For database errors, verify that the `db` container is healthy and `.env` values match.
+- For WebSocket issues, verify the access token in the query parameter and Redis availability.
+- For file-upload issues, verify the `backend` mount and the `uploads`/`avatars` directories.
+- For 401 errors, verify the access-token lifetime and `Authorization` header.
+- To apply migrations manually:
+
+  ```bash
+  docker compose exec backend alembic upgrade head
+  ```
+
+Stop containers and remove application data:
+
 ```bash
-# Ensure PostgreSQL container is healthy
-docker-compose ps db
-
-# Check environment variables in .env
+docker compose down
+docker compose down -v
 ```
-
-### Problem: WebSocket not working
-```bash
-# Check connection and token in browser console
-# Ensure Redis is running
-docker-compose ps redis
-```
-
----
-
-## 📞 Support
-
-For questions and suggestions, please open an Issue in the repository.
-
----
-
-## 📄 License
-
-MIT License - see LICENSE file

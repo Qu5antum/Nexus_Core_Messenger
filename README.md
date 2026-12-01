@@ -1,168 +1,149 @@
-# 💬 Messenger Service
+# Messenger Service
 
-Full-stack мессенджер на FastAPI + React, с приватными и групповыми чатами, профилями пользователей, вложениями, обновлениями в реальном времени и ролями доступа.
+Полнофункциональный мессенджер на **FastAPI + React**, поддерживающий приватные и групповые чаты, обмен текстовыми и медиа-сообщениями, пересылку, поиск, статус прочтения и WebSocket-события в реальном времени.
 
----
+> Интерфейс приложения на русском языке.
 
-## 📋 Содержание
+## Содержание
 
 - [Возможности](#возможности)
-- [Технологии](#технологии)
-- [Требования](#требования)
-- [Быстрый старт](#быстрый-старт)
-- [Конфигурация](#конфигурация)
-- [Структура проекта](#структура-проекта)
-- [Основные API endpoints](#основные-api-endpoints)
-- [Использование](#использование)
+- [Технологический стек](#технологический-стек)
 - [Архитектура](#архитектура)
-- [Решение проблем](#решение-проблем)
+- [Структура проекта](#структура-проекта)
+- [Быстрый запуск в Docker](#быстрый-запуск-в-docker)
+- [Конфигурация](#конфигурация)
+- [Локальная разработка](#локальная-разработка)
+- [Основные API-маршруты](#основные-api-маршруты)
+- [Redis и кеширование](#redis-и-кеширование)
+- [WebSocket и realtime-события](#websocket-и-realtime-события)
+- [Модель данных](#модель-данных)
+- [Проверка и отладка](#проверка-и-отладка)
 
----
+## Возможности
 
-## 🚀 Возможности
+### Аккаунт и пользователи
 
-### Аутентификация и профиль
-- 🔐 JWT-авторизация с access/refresh токенами
-- 👤 Регистрация и вход по телефону/паролю
-- 🪪 Роли: `USER` и `ADMIN`
-- 📝 Редактирование профиля и описания пользователя
-- 🖼️ Загрузка и отображение аватара пользователя
-- 👀 Данные о последнем онлайн (`last_seen_at`)
+- Регистрация и вход по имени пользователя и паролю.
+- Вход выполняется через OAuth2-compatible form body.
+- JWT access-токен и refresh-токен.
+- Роли `USER` и `ADMIN`.
+- Просмотр и редактирование профиля: имя пользователя, описание и номер телефона.
+- Загрузка аватара пользователя и получение аватара по идентификатору.
+- Отслеживание `last_seen_at` и online/offline-события через WebSocket.
+- Поиск пользователя по номеру телефона.
+- Просмотр общих групп с другим пользователем.
 
 ### Чаты
-- 💬 Приватные чаты между двумя пользователями
-- 👫 Групповые чаты с участниками
-- ➕ Добавление и удаление участников из группы
-- 🏷️ Редактирование названия, описания и аватара чата
-- 🗂️ Просмотр общих чатов между пользователями
-- 🚫 Выход из чата и удаление группового чата
 
-### Сообщения и вложения
-- 📨 Отправка текстовых сообщений
-- 🖼️ Отправка изображений, видео, аудио и файлов
-- ✏️ Редактирование сообщений
-- 🗑️ Удаление сообщений
-- 🔎 Поиск сообщений внутри чата
-- 📎 Работа с файлами через отдельные attachment-эндпоинты
+- Приватные чаты по номеру телефона собеседника.
+- Групповые чаты с названием, описанием и аватаром.
+- Редактирование параметров чата и передача права владельца.
+- Добавление и удаление участников по номеру телефона/UUID.
+- Просмотр состава участников.
+- Выход участника из чата.
+- Удаление чата обычным пользователем с проверкой прав либо администратором через отдельный маршрут.
+- Список чатов с количеством непрочитанных сообщений.
+- Отдельная отметка чата как прочитанного.
 
-### Real-time и синхронизация
-- 🔔 WebSocket-подключение для обмена сообщениями в реальном времени
-- 📡 Redis Pub/Sub для публикации и распространения событий
-- ⚡ Обновление списка чатов и переписки без перезагрузки страницы
-- 🧠 Кеширование данных в Redis для некоторых запросов
+### Сообщения
 
-### Администрирование
-- 🛡️ Админ-эндпоинт для удаления чата
-- 👑 Разделение прав для обычных пользователей и администраторов
+- Текстовые сообщения.
+- Изображения, видео, обычные файлы и голосовые записи браузера.
+- Редактирование собственных сообщений.
+- Удаление собственных сообщений.
+- Поиск по тексту в пределах выбранного чата.
+- Пересылка одного сообщения сразу в несколько чатов.
+- Метка пересланного сообщения и время последнего редактирования.
+- Статусы отправки и прочтения в интерфейсе.
+- Связанные вложения загружаются через отдельный attachment endpoint.
 
----
+### Интерфейс
 
-## 🛠️ Технологии
+- Адаптивная двухколоночная структура: список чатов и окно переписки.
+- Страница входа, регистрации и профиля.
+- Поиск чата в сайдбаре.
+- Создание приватного или группового чата.
+- Редактирование и удаление чата из интерфейса.
+- Предпросмотр выбранного файла.
+- Запись голоса через `MediaRecorder` с таймером длительности.
+- Отображение изображений, видео, аудио и ссылок для скачивания файлов.
+- Автоматическая прокрутка к последнему сообщению.
+
+### Инфраструктура
+
+- PostgreSQL 15 для постоянных данных.
+- Redis 7 с Pub/Sub, TTL-кешем и счётчиками.
+- Alembic-миграции запускаются автоматически при старте backend-контейнера.
+- Docker Compose для запуска всего приложения.
+- Nginx для отдачи собранного React-приложения.
+- HTTP middleware для логирования запросов.
+- Структурированные обработчики ошибок FastAPI.
+
+## Технологический стек
 
 ### Backend
-- **FastAPI** — API сервер
-- **SQLAlchemy** — ORM
-- **PostgreSQL** — база данных
-- **Redis** — pub/sub, кеширование и подписки
-- **Alembic** — миграции
-- **Pydantic** — валидация данных
-- **Python 3.11**
+
+- Python 3.12 в Docker-образе
+- FastAPI 0.136
+- SQLAlchemy 2.0 с асинхронным `asyncpg`
+- PostgreSQL 15
+- Pydantic 2 и Pydantic Settings
+- python-jose для JWT
+- Passlib + Argon2 для паролей
+- Redis 8 async-клиент
+- Alembic
+- Uvicorn
+- WebSockets
 
 ### Frontend
-- **React 19** — интерфейс приложения
-- **TypeScript** — типизация
-- **React Router** — маршрутизация
-- **Axios** — HTTP-клиент
-- **Vite** — сборка фронтенда
-- **Node.js 20**
+
+- React 19
+- TypeScript 6
+- React Router 6
+- Axios
+- Vite 8
+- Node.js 20
+- Nginx для production-сборки
 
 ### DevOps
-- **Docker** — контейнеризация
-- **Docker Compose** — запуск всей системы
 
----
+- Docker
+- Docker Compose
+- PostgreSQL 15 Alpine
+- Redis 7 Alpine
 
-## 📦 Требования
+## Архитектура
 
-- Docker 20.10+
-- Docker Compose 2.0+
-- Для локальной разработки: Python 3.11, Node.js 20, PostgreSQL 15, Redis 7
-
----
-
-## 🚀 Быстрый старт
-
-### 1) Клонировать проект
-```bash
-git clone <repository-url>
-cd Messenger_Service
+```text
+React / TypeScript / Vite
+        | HTTP REST
+        | WebSocket
+        v
+FastAPI
+  |- API endpoints
+  |- services
+  |- repositories
+  |- auth / JWT
+  |- WebSocket manager
+  |- Redis publisher/subscriber
+        |
+        +-----------------> Redis Pub/Sub и кеш
+        |
+        v
+   PostgreSQL
 ```
 
-### 2) Создать `.env`
-Создайте файл `.env` в корне проекта:
+Backend разделён на слои:
 
-```env
-DB_USER=postgres
-DB_PASS=postgres
-DB_NAME=chat_sevice
-DB_HOST=db
-DB_PORT=5432
+1. **Endpoints** принимают HTTP/WebSocket-запросы и валидируют параметры.
+2. **Schemas** описывают входные и выходные Pydantic-модели.
+3. **Services** содержат бизнес-логику: чаты, сообщения, участники, файлы и профиль.
+4. **Repositories** инкапсулируют асинхронные операции SQLAlchemy.
+5. **Redis/WebSocket** распространяют realtime-события и поддерживают online-состояние.
 
-REDIS_URL=redis://redis:6379/0
+REST-запрос сохраняет данные в PostgreSQL. События сообщений публикуются в Redis; подписчик передает их подключенным WebSocket-клиентам.
 
-SECRET_KEY=your-secret-key-change-me
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
-
-APP_NAME=Chat_service
-DEBUG=True
-```
-
-### 3) Запустить через Docker Compose
-```bash
-docker compose up --build
-```
-
-### 4) Проверить сервисы
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- Swagger: http://localhost:8000/docs
-- ReDoc: http://localhost:8000/redoc
-
----
-
-## ⚙️ Конфигурация
-
-Основные переменные окружения:
-
-```env
-# PostgreSQL
-DB_HOST=db
-DB_PORT=5432
-DB_USER=postgres
-DB_PASS=postgres
-DB_NAME=chat_sevice
-
-# Redis
-REDIS_URL=redis://redis:6379/0
-
-# JWT
-SECRET_KEY=your-secret-key-change-me
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
-
-# App
-APP_NAME=Chat_service
-DEBUG=True
-```
-
-> В продакшене обязательно смените `SECRET_KEY` и ограничьте CORS/доступ.
-
----
-
-## 📁 Структура проекта
+## Структура проекта
 
 ```text
 Messenger_Service/
@@ -171,14 +152,6 @@ Messenger_Service/
 │   │   ├── api/
 │   │   │   ├── dependencies/
 │   │   │   ├── endpoints/
-│   │   │   │   ├── auth_endpoint.py
-│   │   │   │   ├── user_endpoint.py
-│   │   │   │   ├── chat_endpoint.py
-│   │   │   │   ├── chat_participant_endpoint.py
-│   │   │   │   ├── message_endpoint.py
-│   │   │   │   ├── message_attachment_endpoint.py
-│   │   │   │   ├── admin_endpoints.py
-│   │   │   │   └── websocket_endpoint.py
 │   │   │   └── schemas/
 │   │   ├── auth/
 │   │   ├── core/
@@ -190,708 +163,442 @@ Messenger_Service/
 │   │   ├── repositories/
 │   │   ├── services/
 │   │   ├── subscriber/
-│   │   ├── websocket/
-│   │   ├── main.py
-│   │   └── ...
+│   │   └── websocket/
 │   ├── migrations/
+│   ├── avatars/
 │   ├── requirements.txt
 │   ├── Dockerfile
 │   └── alembic.ini
-│
 ├── frontend/
 │   ├── src/
 │   │   ├── api/
-│   │   ├── pages/
-│   │   ├── App.tsx
-│   │   ├── AuthContext.tsx
-│   │   ├── RequireAuth.tsx
-│   │   ├── main.tsx
-│   │   └── ...
+│   │   ├── components/chat/
+│   │   └── pages/
+│   ├── public/
 │   ├── package.json
-│   ├── vite.config.ts
-│   ├── Dockerfile
-│   └── index.html
-│
+│   └── nginx.conf
+├── uploads/
+│   ├── images/
+│   ├── videos/
+│   └── voices/
 ├── docker-compose.yml
 ├── README.md
-├── README.en.md
-└── uploads/
+└── README.en.md
 ```
 
----
+## Быстрый запуск в Docker
 
-## 📚 Основные API endpoints
+### Требования
 
-### Аутентификация
+- Docker 20.10+
+- Docker Compose 2.0+
 
-#### Регистрация
-```http
-POST /api/user/register
-Content-Type: application/json
+### Запуск
 
-{
-  "username": "alice",
-  "phone_number": "+1234567890",
-  "password": "securepass",
-  "role": "user"
-}
+```bash
+git clone <repository-url>
+cd Messenger_Service
+
+# Создайте файл .env на основе примера ниже
+docker compose up --build
 ```
 
-#### Вход
-```http
-POST /api/user/login
-Content-Type: application/x-www-form-urlencoded
+Адреса сервисов:
 
-username=alice&password=securepass
+| Сервис | Адрес |
+|---|---|
+| Frontend | http://localhost:3000 |
+| Backend API | http://localhost:8000 |
+| Swagger UI | http://localhost:8000/docs |
+| ReDoc | http://localhost:8000/redoc |
+| PostgreSQL | localhost:5432 |
+| Redis | localhost:6379 |
+
+При запуске backend-контейнер сначала выполнит `alembic upgrade head`, затем запустит Uvicorn.
+
+## Конфигурация
+
+Файл `.env` читается Docker Compose. Минимальный пример:
+
+```env
+DB_HOST=db
+DB_PORT=5432
+DB_USER=postgres
+DB_PASS=postgres
+DB_NAME=chat_sevice
+
+REDIS_URL=redis://redis:6379/0
+
+SECRET_KEY=replace-this-with-a-long-random-secret
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+REFRESH_TOKEN_EXPIRE_DAYS=7
+
+APP_NAME=Chat_service
+DEBUG=True
 ```
 
-#### Refresh токена
-```http
-POST /api/user/refresh?token=<refresh_token>
+Compose задает значения по умолчанию, поэтому `.env` необязателен для локального прототипа. Для production обязательно замените пароль БД и `SECRET_KEY`, ограничьте CORS и скройте административные учетные данные.
+
+Frontend при сборке может получать внешний API-адрес через `VITE_API_URL`. По умолчанию используется `http://localhost:8000`.
+
+```bash
+VITE_API_URL=http://localhost:8000 docker compose up --build
 ```
 
-#### Dummy login для тестов
-```http
-POST /api/user/dummyLogin
-Content-Type: application/json
-
-{
-  "role": "user"
-}
-```
-
-### Пользователи
-
-#### Профиль текущего пользователя
-```http
-GET /api/user/profile
-Authorization: Bearer <access_token>
-```
-
-#### Обновить профиль и аватар
-```http
-PUT /api/user/update/profile
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-Поля: `username`, `phone_number`, `description`, `avatar_upload_file`
-
-#### Получить аватар пользователя
-```http
-GET /api/user/{user_id}/avatar
-Authorization: Bearer <access_token>
-```
-
-#### Последний онлайн пользователя
-```http
-GET /api/user/{user_id}/last_seen
-Authorization: Bearer <access_token>
-```
-
-### Чаты
-
-#### Создать приватный чат
-```http
-POST /api/chat/private_chat/create?phone_number=+1234567890
-Authorization: Bearer <access_token>
-```
-
-#### Создать групповой чат
-```http
-POST /api/chat/group_chat/create
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-Поля: `title`, `description`, `file`
-
-#### Получить все чаты пользователя
-```http
-GET /api/chat/all
-Authorization: Bearer <access_token>
-```
-
-#### Получить чат по ID
-```http
-GET /api/chat/{chat_id}
-Authorization: Bearer <access_token>
-```
-
-#### Обновить групповой чат
-```http
-PUT /api/chat/{chat_id}/chat_update
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-#### Удалить.chat
-```http
-DELETE /api/chat/{chat_id}/delete
-Authorization: Bearer <access_token>
-```
-
-#### Получить общие чаты двух пользователей
-```http
-GET /api/user/{user_id}/chat/all
-Authorization: Bearer <access_token>
-```
-
-### Участники чата
-
-#### Добавить участника в группу
-```http
-POST /api/chat/{chat_id}/add_participant?phone_number=+1234567890
-Authorization: Bearer <access_token>
-```
-
-#### Получить участников чата
-```http
-GET /api/chat/{chat_id}/participants
-Authorization: Bearer <access_token>
-```
-
-#### Удалить участника из чата
-```http
-DELETE /api/chat/{chat_id}/participant/{user_id}/remove_participant
-Authorization: Bearer <access_token>
-```
-
-#### Покинуть чат
-```http
-DELETE /api/chat/{chat_id}/leave
-Authorization: Bearer <access_token>
-```
-
-### Сообщения
-
-#### Отправить сообщение
-```http
-POST /api/chat/{chat_id}/message/send
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-```
-
-Поля: `message`, `file`
-
-#### Получить сообщения чата
-```http
-GET /api/chat/{chat_id}/messages
-Authorization: Bearer <access_token>
-```
-
-#### Поиск по тексту сообщения
-```http
-GET /api/chat/{chat_id}/message/search_message?messageText=hello
-Authorization: Bearer <access_token>
-```
-
-#### Редактировать сообщение
-```http
-PUT /api/chat/{chat_id}/message/{message_id}/update
-Authorization: Bearer <access_token>
-```
-
-#### Удалить сообщение
-```http
-DELETE /api/chat/{chat_id}/message/{message_id}/delete
-Authorization: Bearer <access_token>
-```
-
-### WebSocket
-
-```javascript
-const token = localStorage.getItem('access_token')
-const socket = new WebSocket(`ws://localhost:8000/api/ws?token=${token}`)
-
-socket.onmessage = (event) => {
-  const payload = JSON.parse(event.data)
-  console.log(payload)
-}
-```
-
-### Администрирование
-
-```http
-DELETE /api/admin/chat/{chat_id}
-Authorization: Bearer <admin_token>
-```
-
----
-
-## 💻 Использование
-
-### Регистрация и вход
-1. Откройте http://localhost:3000
-2. Перейдите на страницу регистрации или логина
-3. Создайте аккаунт с логином, телефоном и паролем
-4. После входа откроется список чатов
-
-### Создание чатов
-- Для приватного чата — используйте номер телефона собеседника
-- Для группового чата — задайте название и при необходимости загрузите изображение группы
-
-### Работа с профилем
-- Редактируйте username, описание и номер телефона
-- Загружайте/меняйте аватар
-- Смотрите профиль других пользователей и общие чаты
-
-### Отправка сообщений
-- Напишите текстовое сообщение
-- Отправляйте файлы, изображения, аудио и видео
-- У вас есть поиск по тексту, редактирование и удаление сообщений
-
-### Наблюдение за онлайном
-- Состояние пользователя обновляется через WebSocket
-- Для пользователя доступен `last_seen_at`
-
----
-
-## 🏗️ Архитектура
-
-```text
-┌─────────────────────────────┐
-│      React Frontend         │
-│  pages, auth, chat UI      │
-└──────────────┬──────────────┘
-               │ HTTP / WebSocket
-┌──────────────▼──────────────┐
-│     FastAPI Backend         │
-│  Auth / Users / Chats       │
-│  Messages / Attachments     │
-│  WebSocket / Admin          │
-└──────────────┬──────────────┘
-               │
-┌──────────────▼──────────────┐
-│      SQLAlchemy + PG        │
-│  users, chats, messages     │
-│  participants, attachments  │
-└──────────────┬──────────────┘
-               │
-┌──────────────▼──────────────┐
-│         Redis               │
-│   Pub/Sub + cache + events  │
-└─────────────────────────────┘
-```
-
-### Поток данных
-1. Пользователь вызывает REST endpoint на FastAPI.
-2. Сервис выполняет бизнес-логику и проверяет права доступа.
-3. Данные сохраняются в PostgreSQL.
-4. Для реального времени сообщения публикуются через Redis.
-5. Клиент получает обновления через WebSocket и обновляет интерфейс.
-
----
-
-## 🔧 Локальная разработка
+## Локальная разработка
 
 ### Backend
+
+Backend использует переменную `DB_HOST`. Для локального запуска без Docker обычно следует установить `DB_HOST=localhost`.
+
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
+
+set DB_HOST=localhost
+set DB_PORT=5432
+set DB_USER=postgres
+set DB_PASS=postgres
+set DB_NAME=chat_sevice
+set REDIS_URL=redis://localhost:6379/0
+set SECRET_KEY=local-development-secret
+
 alembic upgrade head
 uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 ### Frontend
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
----
+Vite dev-сервер обычно доступен на порту 5173. Production-сборка выполняется командами:
 
-## 🐛 Решение проблем
-
-### Контейнеры не запускаются
 ```bash
-docker compose ps
-docker compose logs -f
+npm run lint
+npm run build
+npm run preview
 ```
 
-### Проблема с БД
-```bash
-docker compose logs db
-```
+## Основные API-маршруты
 
-### WebSocket не работает
-- Проверьте токен в query-параметре `token`
-- Проверьте, что Redis запущен
-- Убедитесь, что backend доступен по адресу 8000
+Все защищенные маршруты требуют заголовок `Authorization: Bearer <access_token>`.
 
-### Файлы не загружаются
-- Проверьте директорию `uploads/`
-- Убедитесь, что MIME-тип файла поддерживается проектом
+### Аутентификация
 
----
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `POST` | `/api/user/register` | Регистрация |
+| `POST` | `/api/user/login` | Вход |
+| `POST` | `/api/user/refresh?token=<refresh_token>` | Обновление токена |
 
-## 📌 Дополнительно
+Регистрация использует JSON:
 
-- Проект активно использует `multipart/form-data` для загрузки аватаров и файлов.
-- Большая часть данных и событий хранится/передаётся через Redis.
-- README можно расширять по мере добавления новых модулей, ролей или интеграций.
-
----
-
-## 📄 Лицензия
-
-MIT License
-
-#### Регистрация пользователя
-```http
-POST /api/user/register
-Content-Type: application/json
-
+```json
 {
-  "username": "john_doe",
+  "username": "alice",
   "phone_number": "+1234567890",
-  "password": "securepassword",
+  "password": "secure-password",
+  "confirm_password": "secure-password",
   "role": "user"
 }
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "username": "john_doe",
-  "phone_number": "+1234567890",
-  "role": "user",
-  "created_at": "2024-01-01T00:00:00"
-}
 ```
 
-#### Вход
-```http
-POST /api/user/login
-Content-Type: application/x-www-form-urlencoded
+Вход принимает form fields `username` и `password`.
 
-username=john_doe&password=securepassword
+### Пользователи
 
-Response: 200 OK
-{
-  "access_token": "eyJ0eXAiOiJKV1QiLCJhbGc...",
-  "refresh_token": "eyJ0eXAiOiJKV1QiLCJhbGc...",
-  "token_type": "bearer"
-}
-```
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `GET` | `/api/user/profile` | Профиль текущего пользователя |
+| `PUT` | `/api/user/update/profile` | Обновление профиля и аватара |
+| `GET` | `/api/user` | Пользователь по номеру телефона |
+| `GET` | `/api/user/{user_id}/profile` | Профиль пользователя |
+| `GET` | `/api/user/avatar` | Аватар текущего пользователя |
+| `GET` | `/api/user/{user_id}/avatar` | Аватар другого пользователя |
 
-#### Тестовый вход (для демонстрации)
-```http
-POST /api/user/dummyLogin
-Content-Type: application/json
-
-{
-  "role": "user"
-}
-
-Response: 200 OK
-{
-  "access_token": "...",
-  "token_type": "bearer"
-}
-```
+Обновление профиля принимает `multipart/form-data`:
+`username`, `phone_number`, `description`, `avatar_upload_file`.
 
 ### Чаты
 
-#### Получить все чаты пользователя
-```http
-GET /api/chat/all
-Authorization: Bearer <access_token>
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `POST` | `/api/chat/private_chat/create?phone_number=...` | Создать приватный чат |
+| `POST` | `/api/chat/group_chat/create` | Создать группу |
+| `GET` | `/api/chat/all` | Список чатов |
+| `GET` | `/api/chat/{chat_id}` | Данные чата |
+| `PUT` | `/api/chat/{chat_id}/chat_update` | Редактировать чат |
+| `DELETE` | `/api/chat/{chat_id}/delete` | Удалить чат |
+| `GET` | `/api/user/{user_id}/chat/all` | Общие чаты с пользователем |
+| `PUT` | `/api/chat/{chat_id}/read` | Отметить чат прочитанным |
+| `GET` | `/api/chat/{chat_id}/unread_messages` | Количество непрочитанных |
+| `GET` | `/api/chat/{chat_id}/avatar` | Аватар чата |
 
-Response: 200 OK
-[
-  {
-    "id": "uuid",
-    "title": "Group Chat",
-    "is_group": true,
-    "owner_id": "uuid",
-    "created_at": "2024-01-01T00:00:00"
+Создание и редактирование чата используют `multipart/form-data`: `title`, `description`, `owner_id`, `file`.
+
+### Участники
+
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `POST` | `/api/chat/{chat_id}/add_participant?phone_number=...` | Добавить участника |
+| `GET` | `/api/chat/{chat_id}/participants` | Состав чата |
+| `DELETE` | `/api/chat/{chat_id}/participant/{participant_id}/remove_participant` | Удалить участника |
+| `DELETE` | `/api/chat/{chat_id}/leave` | Покинуть чат |
+
+### Сообщения и вложения
+
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `POST` | `/api/chat/{chat_id}/message/send` | Отправить текст или файл |
+| `GET` | `/api/chat/{chat_id}/messages` | Получить сообщения |
+| `GET` | `/api/message/{message_id}` | Получить сообщение |
+| `PUT` | `/api/chat/{chat_id}/message/{message_id}/update` | Редактировать |
+| `DELETE` | `/api/chat/{chat_id}/message/{message_id}/delete` | Удалить |
+| `GET` | `/api/chat/{chat_id}/message/search_message?messageText=...` | Поиск |
+| `POST` | `/api/chat/message/{message_id}/forward_message` | Переслать в другие чаты |
+| `GET` | `/api/chat/{chat_id}/attachment/{attachment_id}` | Скачать вложение |
+
+Отправка использует `multipart/form-data`:
+
+```text
+message=<текст>
+file=<изображение, видео, аудио или файл>
+```
+
+Пересылка принимает JSON с UUID чатов:
+
+```json
+{
+  "chat_ids": ["550e8400-e29b-41d4-a716-446655440000"]
+}
+```
+
+### Администрирование
+
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `DELETE` | `/api/admin/chat/{chat_id}` | Удалить любой чат пользователем с ролью `ADMIN` |
+
+Полный актуальный список доступен в Swagger UI: `/docs`.
+
+## Redis и кеширование
+
+Redis выполняет в приложении две связанные роли:
+
+1. **Кеширование результатов чтения.** Сервисные классы сохраняют JSON-представления пользователей, чатов, участников и сообщений с TTL 300 секунд.
+2. **Pub/Sub-транспорт realtime-событий.** При создании сообщения backend публикует событие в канал вида `chat:<chat_id>`, а фоновый подписчик передает его подключенным WebSocket-клиентам.
+
+`RedisService` использует асинхронный пул redis-py и лениво устанавливает соединение при первом обращении. В Docker Redis запускается с AOF-персистентностью, а backend подключается по адресу `redis://redis:6379/0`.
+
+### Кешируемые данные
+
+| Ключ | Назначение | TTL |
+|---|---|---:|
+| `chat:<chat_id>:messages` | Список сообщений чата | 300 секунд |
+| `message:<message_id>` | Сообщение по идентификатору | 300 секунд |
+| `chat:<chat_id>:user:<user_id>` | Данные приватного или общего для пользователя чата | 300 секунд |
+| `chats:<user_id>` | Список чатов пользователя | 300 секунд |
+| `participants:<chat_id>` | Состав участников чата | 300 секунд |
+| `user:<user_id>` | Профиль пользователя | 300 секунд |
+| `common_chats:<current_user_id>` | Общие с пользователем чаты | 300 секунд |
+
+Cache-aside-алгоритм используется для чтения:
+
+```text
+1. Сервис формирует ключ по типу сущности и её ID.
+2. Redis проверяется методом GET.
+3. При попадании JSON валидируется Pydantic-схемой и возвращается клиенту.
+4. При промахе данные запрашиваются из PostgreSQL.
+5. Результат сериализуется в JSON и сохраняется в Redis на 300 секунд.
+```
+
+При изменении данных кеш инвалидируется по затронутым ключам. Отправка, редактирование, удаление или пересылка сообщения удаляют кеш сообщений чата. Обновление профиля удаляет кеш профиля пользователя. Добавление, удаление или выход участника удаляют кеш участников и списки затронутых чатов. Обновление чата удаляет кеш его данных и списки пользователей.
+
+Redis не является источником постоянной истины: PostgreSQL хранит все сущности и используется при промахе кеша. Кеш после перезапуска Redis может быть восстановлен только повторным чтением из базы.
+
+### Формат Pub/Sub-события
+
+Канал создается для конкретного чата:
+
+```text
+chat:<chat_id>
+```
+
+Событие кодируется в JSON перед публикацией:
+
+```json
+{
+  "type": "message_created",
+  "chat_id": "550e8400-e29b-41d4-a716-446655440000",
+  "data": {
+    "id": "6c2bb0d2-2be9-4b78-a835-e61e2b6ff8fd",
+    "chat_id": "550e8400-e29b-41d4-a716-446655440000",
+    "sender_id": "29b82698-f5ee-475a-bdec-8d7a3795f3cb",
+    "text": "Привет!",
+    "sent_at": "2026-12-01T18:47:06Z"
   }
-]
-```
-
-#### Создать приватный чат
-```http
-POST /api/chat/private_chat/create?phone_number=+1234567890
-Authorization: Bearer <access_token>
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "is_group": false,
-  "created_at": "2024-01-01T00:00:00"
 }
 ```
 
-#### Создать групповой чат
-```http
-POST /api/chat/group_chat/create
-Authorization: Bearer <access_token>
-Content-Type: application/json
+Основной обработанный тип события в текущей реализации — `message_created`. Обработчики `message_updated`, `message_deleted` и `typing` зарезервированы в подписчике и пока не публикуют отдельные realtime-сообщения.
 
-{
-  "title": "My Group",
-  "description": "Group description",
-  "avatar": "https://...",
-  "is_group": true
-}
+## WebSocket и realtime-события
 
-Response: 201 Created
-{
-  "id": "uuid",
-  "title": "My Group",
-  "is_group": true,
-  "owner_id": "uuid",
-  "created_at": "2024-01-01T00:00:00"
-}
-```
+### Подключение
 
-### Сообщения
+Подключение выполняется с access-токеном в query-параметре:
 
-#### Отправить сообщение
-```http
-POST /api/chat/{chat_id}/message/send
-Authorization: Bearer <access_token>
-Content-Type: application/json
-
-{
-  "text": "Hello, World!"
-}
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "chat_id": "uuid",
-  "sender_id": "uuid",
-  "text": "Hello, World!",
-  "created_at": "2024-01-01T00:00:00"
-}
-```
-
-#### Получить сообщения из чата
-```http
-GET /api/chat/{chat_id}/messages
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-[
-  {
-    "id": "uuid",
-    "chat_id": "uuid",
-    "sender_id": "uuid",
-    "text": "Hello, World!",
-    "created_at": "2024-01-01T00:00:00"
-  }
-]
-```
-
-### Участники чата
-
-#### Добавить участника
-```http
-POST /api/chat/{chat_id}/add_participant?phone_number=+1234567890
-Authorization: Bearer <access_token>
-
-Response: 201 Created
-{
-  "id": "uuid",
-  "chat_id": "uuid",
-  "user_id": "uuid",
-  "joined_at": "2024-01-01T00:00:00"
-}
-```
-
-#### Получить участников чата
-```http
-GET /api/chat/{chat_id}/participants
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-[
-  {
-    "id": "uuid",
-    "user_id": "uuid",
-    "username": "john_doe",
-    "joined_at": "2024-01-01T00:00:00"
-  }
-]
-```
-
-#### Удалить участника
-```http
-DELETE /api/chat/{chat_id}/participant/{user_id}/remove_participant
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-```
-
-#### Покинуть чат
-```http
-DELETE /api/chat/{chat_id}/leave
-Authorization: Bearer <access_token>
-
-Response: 200 OK
-```
-
-### WebSocket
-
-#### Подключиться к чату
 ```javascript
-const token = localStorage.getItem('access_token');
-const ws = new WebSocket(`ws://localhost:8000/api/ws?token=${token}`);
+const token = localStorage.getItem("access_token");
+const socket = new WebSocket(
+  `${location.protocol === "https:" ? "wss:" : "ws:"}//localhost:8000/api/ws?token=${token}`
+);
 
-ws.onmessage = (event) => {
+socket.onmessage = (event) => {
   const payload = JSON.parse(event.data);
   console.log(payload);
-  // {
-  //   "type": "message_created",
-  //   "chat_id": "uuid",
-  //   "data": { message object }
-  // }
 };
 ```
 
-#### Отправить сообщение через WebSocket
-```javascript
-const payload = {
+`WebSocketService` проверяет токен и вызывает `ConnectionManager.connect()`. Затем FastAPI добавляет этот пользовательский сокет в набор активных соединений:
+
+```text
+user_id -> set[WebSocket]
+```
+
+Один пользователь может иметь несколько активных вкладок или устройств. Отключение считается реальным только после закрытия последнего сокета пользователя.
+
+### Входящие события клиента
+
+| Событие | Назначение | Действие backend |
+|---|---|---|
+| `send_message` | Отправка сообщения | Проверка чата и участника, сохранение в PostgreSQL, публикация в Redis |
+| `ping` | Проверка соединения | Ответ `pong` |
+
+Неизвестные или неполные события возвращают JSON с типом `error`.
+
+Пример отправки сообщения через WebSocket:
+
+```json
+{
   "type": "send_message",
-  "chat_id": "uuid",
-  "payload": { "text": "Hello!" }
-};
-ws.send(JSON.stringify(payload));
+  "chat_id": "550e8400-e29b-41d4-a716-446655440000",
+  "payload": {
+    "text": "Привет!"
+  }
+}
 ```
 
----
+Отправка текстового сообщения через REST и WebSocket приводит к одной и той же последовательности в `MessageService`. Через WebSocket в текущей реализации нельзя передать multipart-вложение.
 
-## 💻 Использование
+### Исходящие события сервера
 
-### Веб-интерфейс
+| Событие | Назначение |
+|---|---|
+| `message_created` | Новое сообщение участникам чата |
+| `user.online` | Пользователь подключился к первому активному сокету |
+| `user.offline` | Пользователь отключил все активные сокеты |
+| `pong` | Ответ на входящий `ping` |
+| `error` | Некорректный тип события или параметр |
 
-1. **Регистрация:**
-   - Перейдите на http://localhost:3000
-   - Нажмите "Register"
-   - Заполните форму (username, phone, password)
-   - Нажмите кнопку Register
+При новом WebSocket-соединении пользователь считается online только если это первое активное соединение этого пользователя. Событие online отправляется связанным пользователям. При последнем отключении backend обновляет `last_seen_at`, очищает кеш участников затронутых чатов и уведомляет связанных пользователей об offline-статусе.
 
-2. **Вход:**
-   - Перейдите на страницу Login
-   - Введите учетные данные или используйте "Dummy Login"
-   - Вас перенесет на главную страницу
+### Полный поток нового сообщения
 
-3. **Создание чата:**
-   - Перейдите в "Your Chats"
-   - Нажмите "Create Group" для группового чата
-   - Или нажмите "Create Private Chat" и введите номер телефона
-
-4. **Обмен сообщениями:**
-   - Выберите чат из списка
-   - Введите идентификатор чата и нажмите "Load messages"
-   - Напишите сообщение и нажмите Send
-   - Сообщения будут отправлены в реальном времени
-
----
-
-## 🏗️ Архитектура
-
-### Слои приложения
-
-```
-┌─────────────────────────────────────────┐
-│         Frontend (React/TypeScript)      │
-├─────────────────────────────────────────┤
-│         HTTP/WebSocket API (FastAPI)    │
-├─────────────────────────────────────────┤
-│  Services (Business Logic) ──┐           │
-│  Repositories (Data Access)  │           │
-│  Database Models             └──────────→┤ PostgreSQL
-├─────────────────────────────────────────┤
-│  Redis Pub/Sub (Real-time messaging)   │
-├─────────────────────────────────────────┤
-│  Authentication (JWT)                   │
-└─────────────────────────────────────────┘
+```text
+REST или WebSocket
+       |
+       v
+FastAPI Endpoint / WebSocketService
+       |
+       v
+MessageService
+       |
+       +--> проверка существования чата
+       +--> проверка участия пользователя
+       +--> сохранение файла при наличии
+       |
+       v
+PostgreSQL
+       |
+       v
+Redis Pub/Sub publish: chat:<chat_id>
+       |
+       v
+ChatSubscriber в backend-приложении
+       |
+       v
+Получение участников чата из PostgreSQL
+       |
+       v
+ConnectionManager.send_to_user(...)
+       |
+       v
+Активные WebSocket-сокеты участников
 ```
 
-### Поток данных
+Клиент фильтрует событие по `chat_id` и добавляет сообщение только один раз. Подписчик ищет всех участников чата в базе данных и отправляет событие каждому активному пользовательскому сокету.
 
-1. **REST API:**
-   - Frontend отправляет HTTP запрос
-   - FastAPI обрабатывает запрос
-   - Service выполняет бизнес-логику
-   - Repository работает с БД
-   - Response возвращается клиенту
+### Масштабирование и ограничения
 
-2. **Real-time messaging:**
-   - WebSocket соединение устанавливается
-   - Клиент отправляет сообщение
-   - Server публикует в Redis Pub/Sub
-   - Все подписанные клиенты получают сообщение
-   - Frontend обновляет UI в реальном времени
+- `ConnectionManager` хранит активные сокеты в памяти каждого backend-процеса.
+- Redis Pub/Sub связывает приложение и realtime-события, но Pub/Sub не сохраняет непрочитанные сообщения для офлайн-клиентов.
+- Для нескольких экземпляров backend нужен один общий Redis и их единая Pub/Sub-топология. Текущая конфигурация запускает один backend-контейнер.
+- При разрыве WebSocket-клиент должен переподключиться и повторно загрузить данные через REST или кешироваться на уровне интерфейса.
+- Неработающие сокеты удаляются из `ConnectionManager` при ошибке отправки.
 
----
+## Модель данных
 
-## 🔒 Безопасность
+Основные сущности PostgreSQL:
 
-- ✅ JWT токены для аутентификации
-- ✅ Валидация входных данных (Pydantic)
-- ✅ CORS настройки
-- ✅ Роли и разрешения (Role-based access)
-- ✅ Хеширование паролей
-- ⚠️ Измените `SECRET_KEY` в production
+- `users` — профиль, пароль, роль, аватар и время последнего входа.
+- `chats` — приватный или групповой чат, владелец, название, описание и аватар.
+- `chat_participants` — связь пользователя с чатом, дата вступления и `last_read_at`.
+- `messages` — текст, тип сообщения, отправитель, чат, пересылка и даты отправки/редактирования.
+- `message_attachments` — имя файла, MIME-тип, размер, длительность и уникальный ключ файла.
 
----
+Каждый объект использует UUID как первичный ключ. Сообщения и вложения удаляются каскадно вместе с родительскими сущностями.
 
-## 📝 Логирование
+## Проверка и отладка
 
-Backend логирует:
-- Аутентификацию пользователей
-- Создание/удаление сообщений и чатов
-- Ошибки БД
-- WebSocket соединения
-- Redis операции
+Проверка статуса контейнеров:
 
-Просмотр логов (в Docker):
 ```bash
-docker-compose logs -f backend
+docker compose ps
+docker compose logs -f backend
+docker compose logs -f frontend
+docker compose logs -f db
+docker compose logs -f redis
 ```
 
----
+Проверка backend health:
 
-## 🐛 Решение проблем
-
-### Проблема: Контейнеры не запускаются
 ```bash
-# Проверьте статус контейнеров
-docker-compose ps
-
-# Посмотрите логи
-docker-compose logs -f
+curl http://localhost:8000/_info
 ```
 
-### Проблема: Ошибка подключения к БД
+Типичные проверки:
+
+- При ошибке БД проверьте, что контейнер `db` healthy и переменные `.env` совпадают.
+- При проблемах с WebSocket проверьте access-токен в query-параметре и доступность Redis.
+- При проблемах с загрузкой файлов проверьте volume/mount каталога `backend` и папки `uploads`/`avatars`.
+- При ошибке 401 проверьте срок access-токена и заголовок Authorization.
+- При старте backend проверьте Alembic-миграции:
+
+  ```bash
+  docker compose exec backend alembic upgrade head
+  ```
+
+Останавливает и удаляет контейнеры и данные Compose:
+
 ```bash
-# Убедитесь, что PostgreSQL контейнер здоров
-docker-compose ps db
-
-# Проверьте переменные окружения в .env
+docker compose down
+docker compose down -v
 ```
-
-### Проблема: WebSocket не работает
-```bash
-# Проверьте соединение и токен в браузерной консоли
-# Убедитесь, что Redis работает
-docker-compose ps redis
-```
-
----
-
-## 📞 Контакты и поддержка
-
-Для вопросов и предложений откройте Issue в репозитории.
-
----
-
-## 📄 Лицензия
-
-MIT License - см. LICENSE файл
