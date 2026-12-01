@@ -5,6 +5,7 @@ type ChatHeaderProps = {
     isGroupChat: boolean
     privateUserId: string
     privateUserOnline: boolean
+    onlineUsers?: Set<string>
     privateUserLastSeen: string | null
     participantCount: number
     searchText: string
@@ -17,11 +18,17 @@ type ChatHeaderProps = {
     formatLastSeen: (value?: string | null) => string
 }
 
+const normalizeId = (value: unknown): string =>
+    value === undefined || value === null
+        ? ''
+        : String(value).trim().toLowerCase()
+
 export default function ChatHeader({
     title,
     isGroupChat,
     privateUserId,
     privateUserOnline,
+    onlineUsers,
     privateUserLastSeen,
     participantCount,
     searchText,
@@ -33,6 +40,11 @@ export default function ChatHeader({
     onClearSearch,
     formatLastSeen,
 }: ChatHeaderProps) {
+    const normalizedUserId = normalizeId(privateUserId)
+    const isOnline =
+        Boolean(privateUserOnline) ||
+        Boolean(normalizedUserId && onlineUsers?.has(normalizedUserId))
+
     return (
         <div className="chat-header">
             <div className="chat-header-info">
@@ -40,7 +52,7 @@ export default function ChatHeader({
 
                 {!isGroupChat && privateUserId && (
                     <div className="chat-presence">
-                        {privateUserOnline ? (
+                        {isOnline ? (
                             <span className="chat-status online">
                                 <span className="online-dot" />
                                 В сети
@@ -85,4 +97,3 @@ export default function ChatHeader({
         </div>
     )
 }
-

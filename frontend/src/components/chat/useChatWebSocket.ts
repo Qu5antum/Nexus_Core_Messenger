@@ -16,6 +16,9 @@ type UseChatWebSocketOptions = {
     scrollToBottom: (smooth?: boolean) => void
 }
 
+const normalizeId = (value: unknown): string =>
+    value === undefined || value === null ? '' : String(value).trim().toLowerCase()
+
 export function useChatWebSocket({
     chatId,
     token,
@@ -47,10 +50,15 @@ export function useChatWebSocket({
         wsRef.current = ws
 
         const applyOnlineStatus = (
-            userId: string,
+            rawUserId: unknown,
             isOnline: boolean,
             lastSeenAt?: string | null
         ) => {
+            const userId = normalizeId(rawUserId)
+            if (!userId) {
+                return
+            }
+
             setOnlineUsers(previous => {
                 const next = new Set(previous)
                 if (isOnline) {
@@ -62,15 +70,21 @@ export function useChatWebSocket({
             })
 
             setParticipants(previous =>
-                previous.map(participant => {
-                    if (getParticipantUserId(participant) !== userId) {
+                previous.map((participant): Participant => {
+                    const participantUserId = normalizeId(
+                        getParticipantUserId(participant)
+                    )
+                    if (participantUserId !== userId) {
                         return participant
                     }
+
+                    const existingUser = participant.user ?? { id: userId }
 
                     return {
                         ...participant,
                         user: {
-                            ...(participant.user ?? { id: userId }),
+                            ...existingUser,
+                            id: existingUser.id || userId,
                             is_online: isOnline,
                             ...(lastSeenAt !== undefined
                                 ? { last_seen_at: lastSeenAt }
@@ -91,22 +105,20 @@ export function useChatWebSocket({
             }
 
             try {
-                const payload = JSON.parse(
-                    event.data
-                ) as WebSocketPayload
+                const parsed: unknown = JSON.parse(event.data)
+                if (!parsed || typeof parsed !== 'object') {
+                    return
+                }
+
+                const payload = parsed as WebSocketPayload
 
                 if (
                     payload.type === 'user.online' ||
                     payload.type === 'user.offline'
                 ) {
-                    const userId = String(payload.user_id || '')
-                    if (!userId) {
-                        return
-                    }
-
                     const isOnline = payload.type === 'user.online'
                     applyOnlineStatus(
-                        userId,
+                        payload.user_id,
                         isOnline,
                         isOnline ? undefined : payload.last_seen_at ?? null
                     )
@@ -115,7 +127,7 @@ export function useChatWebSocket({
 
                 if (
                     payload.type === 'message_created' &&
-                    String(payload.chat_id) === String(chatIdRef.current)
+                    normalizeId(payload.chat_id) === normalizeId(chatIdRef.current)
                 ) {
                     const newMessage = payload.data
                     if (!newMessage?.id) {

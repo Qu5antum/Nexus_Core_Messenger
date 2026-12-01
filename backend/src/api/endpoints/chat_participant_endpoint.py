@@ -7,6 +7,7 @@ from src.api.dependencies.require_role_dependency import require_roles
 from src.services.chat_participant_service import ChatParticipantService
 from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.redis.redis_service import RedisService
+from .websocket_endpoint import manager
 
 redis_service = RedisService()
 
@@ -17,7 +18,7 @@ chat_participant_route = APIRouter(
 )
 
 async def get_chat_participant_service(session: AsyncSession = Depends(get_session)):
-    return ChatParticipantService(sesison=session, redis_service=redis_service)
+    return ChatParticipantService(sesison=session, redis_service=redis_service, manager=manager)
 
 
 @chat_participant_route.post("/chat/{chat_id}/add_participant", status_code=201)

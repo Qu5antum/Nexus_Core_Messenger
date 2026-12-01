@@ -15,12 +15,13 @@ from src.api.schemas.chat_schema import ChatParticipantResponse
 from .helper import Helper
 from .file_service import FileService
 from src.redis.redis_service import RedisService
+from src.websocket.connectoin_manager import ConnectionManager
 
 logger = logging.getLogger("chat_participant")
 
 
 class ChatParticipantService:
-	def __init__(self, sesison: AsyncSession, redis_service: RedisService):
+	def __init__(self, sesison: AsyncSession, redis_service: RedisService, manager: ConnectionManager):
 		self.session = sesison
 		self.user_repo = UserRepository(session=self.session)
 		self.chat_repo = ChatRepository(session=self.session)
@@ -28,6 +29,7 @@ class ChatParticipantService:
 		self.helper = Helper(session=self.session)
 		self.file_service = FileService()
 		self.redis = redis_service
+		self.manager = manager
 
 	@staticmethod
 	def _get_participants_chat_id_cache_key(chat_id: UUID) -> str:
@@ -40,6 +42,40 @@ class ChatParticipantService:
 	@staticmethod
 	def _get_common_chats_of_user_cache_key(user_id: UUID) -> str:
 		return f"common_chat:{user_id}"
+
+	@staticmethod
+	def serialize_participant(participant, is_online: bool) -> dict:
+		user = participant.user
+
+		return {
+			"id": str(participant.id),
+			"chat_id": str(participant.chat_id),
+			"user_id": str(user.id),
+			"joined_at": participant.joined_at,
+			"last_read_at": participant.last_read_at,
+			"user": {
+				"id": str(user.id),
+				"username": user.username,
+				"phone_number": user.phone_number,
+				"avatar": getattr(user, "avatar", None),
+				"last_seen_at": user.last_seen_at,
+				"is_online": is_online,
+			},
+		}
+
+	def _attach_live_online_status(
+		self,
+		items: list[ChatParticipantResponse],
+	) -> list[ChatParticipantResponse]:
+		for item in items:
+			target_user = getattr(item, "user", None)
+
+			target_id = getattr(target_user, "id", None) or getattr(item, "user_id", None)
+
+			if target_user is not None and target_id is not None:
+				target_user.is_online = self.manager.is_online(target_id)
+				
+		return items
 
 	async def add_participant_to_group_chat(self, chatId: UUID, phone_number: str, current_user: User) -> dict[str, str]:
 		chat = await self.helper.get_chat_or_404(chatId=chatId)
@@ -185,37 +221,38 @@ class ChatParticipantService:
 		if cached_data:
 			logger.info("Participants fetched from Redis cache")
 
-			return [
+			items = [
 				ChatParticipantResponse.model_validate(item)
 				for item in json.loads(cached_data)
 			]
 
-		await self.helper.get_chat_or_404(chatId=chatId)
+			return self._attach_live_online_status(items)
 
+		await self.helper.get_chat_or_404(chatId=chatId)
 		await self.helper.get_participant_or_400(userId=user.id, chatId=chatId)
 
 		participants = await self.chat_participant_repo.get_participants(chatId=chatId)
 
-		serialized = [
-			ChatParticipantResponse.model_validate(participant).model_dump(mode="json")
+		validated_participants = [
+			ChatParticipantResponse.model_validate(participant, from_attributes=True)
 			for participant in participants
 		]
 
+		serialized = [
+			item.model_dump(mode="json") for item in validated_participants
+		]
 		await self.redis.set(
 			cache_key,
 			json.dumps(serialized),
-			expire_seconds=15
+			expire_seconds=300,
 		)
 
 		logger.info(
 			"Successful response of participants in chat",
-			extra={"chat_id": str(chatId)}
+			extra={"chat_id": str(chatId)},
 		)
 
-		return [
-			ChatParticipantResponse.model_validate(participant)
-			for participant in participants
-		]
+		return self._attach_live_online_status(validated_participants)
 
 	async def leave_chat(self, chatId: UUID, current_user: User) -> dict[str, str]: 
 		try:

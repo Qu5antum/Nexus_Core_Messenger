@@ -1,8 +1,7 @@
-from pydantic import BaseModel, EmailStr, field_validator, SecretStr, model_validator, ConfigDict
+from pydantic import BaseModel, SecretStr, ConfigDict
 from uuid import UUID
 from datetime import datetime
-from typing import Optional, Self
-import re
+from typing import Optional
 
 from src.database.models import UserRole
 
@@ -25,6 +24,7 @@ class UserCreate(UserBase):
 class UserOut(UserBase):
     id: UUID
     last_seen_at: datetime | None = None
+    is_online: bool = False
     
     model_config = ConfigDict(from_attributes=True)
 
