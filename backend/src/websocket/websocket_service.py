@@ -10,12 +10,13 @@ from src.repositories.user_repository import UserRepository
 from src.repositories.chat_participant_repository import ChatParticipantRepository
 from src.repositories.chat_repository import ChatRepository
 from .helper import WebsocketHelper
+from src.redis.redis_service import RedisService
 
 logger = logging.getLogger("websocket_service")
 
 
 class WebsocketService:
-    def __init__(self, session: AsyncSession, manager: ConnectionManager, message_service: MessageService):
+    def __init__(self, session: AsyncSession, manager: ConnectionManager, message_service: MessageService, redis: RedisService):
         self.session = session
         self.manager = manager
         self.message_service = message_service
@@ -23,6 +24,11 @@ class WebsocketService:
         self.chat_repo = ChatRepository(self.session)
         self.chat_participant_repo = ChatParticipantRepository(self.session)
         self.helper = WebsocketHelper(session=self.session)
+        self.redis = redis
+
+    @staticmethod
+    def _get_participants_chat_id_cache_key(chat_id: UUID) -> str:
+        return f"participants:{chat_id}"
         
     async def connect(self, websocket: WebSocket, user_id: UUID) -> None:
         was_online = not self.manager.is_online(user_id=user_id)
@@ -35,7 +41,7 @@ class WebsocketService:
         if was_online:
             await self.notify_user_online(user_id=user_id)
 
-    async def disconnect(self, user_id: UUID, websocket: WebSocket,) -> None:
+    async def disconnect(self, user_id: UUID, websocket: WebSocket) -> None:
         became_offline = self.manager.disconnect(
             user_id=user_id,
             websocket=websocket,
@@ -44,6 +50,13 @@ class WebsocketService:
         if not became_offline:
             return
 
+        chat_ids = await self.chat_repo.get_chat_ids_by_user_id(user_id)
+
+        for chat_id in chat_ids:
+            await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+
+            logger.info(f"Chat participants removing from redis cache by chat id: {chat_id}")
+            
         await self.user_repo.update_user_last_seen(user_id=user_id)
         await self.notify_user_offline(user_id=user_id)
 

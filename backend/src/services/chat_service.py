@@ -396,7 +396,7 @@ class ChatService:
 		]
 
 		await self.redis.set(
-			f"chat:{user.id}",
+			cache_key,
 			json.dumps(serialized),
 			expire_seconds=300
 		)

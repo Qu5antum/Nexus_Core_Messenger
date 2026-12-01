@@ -35,6 +35,7 @@ def get_websocket_service(
         session=session,
         manager=manager,
         message_service=message_service,
+        redis=redis_service
     )
 
 

@@ -132,3 +132,12 @@ class ChatRepository(BaseRepository):
 			return False
 
 		return True
+
+	async def get_chat_ids_by_user_id(self, user_id: UUID) -> list[UUID]:
+		result = await self.session.execute(
+			select(self.model.id)
+			.join(self.model.chat_participants)
+			.where(ChatParticipant.user_id == user_id)
+		)
+
+		return result.scalars().all()

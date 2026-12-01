@@ -33,7 +33,7 @@ class ChatParticipantService:
 
 	@staticmethod
 	def _get_participants_chat_id_cache_key(chat_id: UUID) -> str:
-		return f"participant:{chat_id}"
+		return f"participants:{chat_id}"
 
 	@staticmethod
 	def _get_user_chats_cache_key(user_id: UUID) -> str:
@@ -132,7 +132,7 @@ class ChatParticipantService:
 
 			await self.session.commit()
 
-			await self.redis.delete(self._get_participants_chat_id_cache_key(chat))
+			await self.redis.delete(self._get_participants_chat_id_cache_key(chatId))
 
 			logger.info(f"Participant removed from redis cache, chat_id: {chatId}")
 
@@ -180,7 +180,7 @@ class ChatParticipantService:
 		try:
 			await self.chat_participant_repo.delete(participant_id)
 
-			await self.redis.delete(self._get_participants_chat_id_cache_key(chat))
+			await self.redis.delete(self._get_participants_chat_id_cache_key(chat.id))
 
 			logger.info(f"Participant removed from redis cache, chat_id: {chatId}")
 
@@ -279,7 +279,7 @@ class ChatParticipantService:
 
 					await self.chat_repo.delete(id=chat.id)
 					
-					await self.redis.delete(self._get_participants_chat_id_cache_key(chat))
+					await self.redis.delete(self._get_participants_chat_id_cache_key(chatId))
 
 					logger.info(f"Participant removed from redis cache, chat_id: {chatId}")
 
