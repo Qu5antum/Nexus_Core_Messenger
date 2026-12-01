@@ -49,6 +49,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const login = async (usernameArg: string, password: string) => {
         const res = await authApi.login(usernameArg, password)
         if (res?.access_token) {
+            if (res.refresh_token) {
+                localStorage.setItem('refresh_token', res.refresh_token)
+            } else {
+                localStorage.removeItem('refresh_token')
+            }
             setToken(res.access_token)
             setUsername(usernameArg)
             const payload = decodeJwt(res.access_token)
@@ -61,6 +66,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setToken(null)
         setUserId(null)
         setUsername(null)
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('refresh_token')
         navigate('/login')
     }
 

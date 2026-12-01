@@ -36,7 +36,7 @@ async def login(
 
 @auth_route.post("/refresh", status_code=201)
 async def refresh(
-    token: str,
+    token: str = Body(..., embed=True),
     auth_service: AuthService = Depends(get_auth_service)
 ):
     return await auth_service.refresh_token(refresh_token=token)

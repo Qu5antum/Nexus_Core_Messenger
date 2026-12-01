@@ -34,6 +34,7 @@ class JWTHandler:
     def create_refresh_token(subject: str) -> str:
         """Creating a JWT refresh token"""
         expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        
         to_encode = {
             "sub": str(subject),
             "exp": expire,

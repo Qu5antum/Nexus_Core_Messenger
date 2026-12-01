@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from jose import JWTError
 from datetime import timedelta
 import logging
+from uuid import UUID
 
 from src.database.db import AsyncSession
 from src.repositories.user_repository import UserRepository
@@ -28,95 +29,112 @@ class AuthService:
         if not user:
             logger.warning(
                 "User not found",
-                extra={"username": credents.username}
+                extra={"username": credents.username},
             )
+
             raise UserNotFoundException("User not found.")
-        
+
         if not verify_password(credents.password, user.password):
             logger.warning(
                 "Invalid credentials",
-                extra={"email": credents.username}
+                extra={"username": credents.username},
             )
+
             raise UnauthorizedException("Invalid credentials.")
-        
+
+        user_id_str = str(user.id)
         access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
         access_token = self.jwt_handler.create_access_token(
-            subject=str(user.id),
+            subject=user_id_str,
             role=user.role,
-            expires_delta=access_token_expires
+            expires_delta=access_token_expires,
         )
 
-        refresh_token = self.jwt_handler.create_refresh_token(subject=user.username)
+        refresh_token = self.jwt_handler.create_refresh_token(
+            subject=user_id_str,
+        )
 
         logger.info(
             "User login success",
-            extra={"user_id": str(user.id)}
+            extra={"user_id": user_id_str},
         )
 
         return {
             "access_token": access_token,
             "refresh_token": refresh_token,
             "token_type": "bearer",
-            "role": user.role
+            "role": user.role,
         }
     
     async def refresh_token(self, refresh_token: str) -> dict:
         try:
             payload = self.jwt_handler.decode_token(refresh_token)
 
-            if payload.get("token_type") != "refresh":
-                logger.warning(
-                    "Invalid token type",
-                    extra={"refresh_token": refresh_token}
-                )
-                raise UnauthorizedException("Invalid token type.")
-            
-            username = payload.get("sub")
-
-            user = await self.user_repo.get_user_with_username(username=username)
-
-            if not user:
-                logger.warning(
-                    "User not found",
-                    extra={"username": username}
-                )
-                raise UserNotFoundException("User not found.")
-            
-            if not user.is_active:
-                logger.warning(
-                    "Inactive user login attempt",
-                    extra={"user_id": str(user.id)}
-                )
-                raise UnauthorizedException("User is inactive.")
-            
-
-            access_token_expires = timedelta(
-                minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
-            )
-
-            access_token = self.jwt_handler.create_access_token(
-                subject=str(user.id),
-                role=user.role,
-                expires_delta=access_token_expires
-            )
-
-            logger.info(
-                "Refresh token succes",
-                extra={"user_id": str(user.id)}
-            )
-
-            return {
-                "access_token": access_token,
-                "token_type": "bearer"
-            }
         except JWTError:
-            logger.error(
-                "Token expired",
+            logger.warning(
+                "Invalid or expired refresh token",
                 exc_info=True,
-                extra={"user_id": str(user.id)}
             )
+
             raise UnauthorizedException("Token expired.")
+
+        if payload.get("token_type") != "refresh":
+            logger.warning("Invalid token type")
+
+            raise UnauthorizedException("Invalid token type.")
+
+        subject = payload.get("sub")
+
+        if not subject:
+            raise UnauthorizedException("Invalid token payload.")
+
+        try:
+            user_id = UUID(str(subject))
+
+        except (ValueError, TypeError):
+            logger.warning(
+                "Invalid UUID in refresh token subject",
+                extra={"sub": subject},
+            )
+
+            raise UnauthorizedException("Invalid token payload.")
+
+        user = await self.user_repo.get(user_id)
+
+        if not user:
+            logger.warning(
+                "User not found for refresh token",
+                extra={"user_id": str(user_id)},
+            )
+
+            raise UserNotFoundException("User not found.")
+
+        if not user.is_active:
+            logger.warning(
+                "Inactive user refresh token attempt",
+                extra={"user_id": str(user.id)},
+            )
+
+            raise UnauthorizedException("User is inactive.")
+
+        access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+
+        access_token = self.jwt_handler.create_access_token(
+            subject=str(user.id),
+            role=user.role,
+            expires_delta=access_token_expires,
+        )
+
+        logger.info(
+            "Refresh token success",
+            extra={"user_id": str(user.id)},
+        )
+
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+        }
     
     async def add_new_user(self, user: UserCreate) -> dict:
         existing_user= await self.user_repo.get_user_with_username(username=user.username)
@@ -156,4 +174,5 @@ class AuthService:
                 exc_info=True,
                 extra={"username": user.username}
             )
+
             raise DatabaseException("Database error") from e
