@@ -1,5 +1,5 @@
 import asyncio
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import logging
@@ -76,15 +76,25 @@ app = FastAPI(
 app.middleware("http")(logging_middleware)
 
 @app.exception_handler(BaseAppException)
-async def app_exception_handler(request, exc):
-    logger.error(
-        "Unhandled exception",
-        exc_info=True,
-        extra={"path": request.url.path}
-    )
+async def app_exception_handler(request: Request, exc: BaseAppException) -> JSONResponse:
+    status_code = getattr(exc, "status_code", 500)
+    message = getattr(exc, "message", None) or str(exc) or "Internal server error"
+
+    if status_code >= 500:
+        logger.error(
+            "Unhandled application exception",
+            exc_info=True,
+            extra={"path": request.url.path, "status_code": status_code},
+        )
+    else:
+        logger.warning(
+            message,
+            extra={"path": request.url.path, "status_code": status_code},
+        )
+
     return JSONResponse(
-        status_code=exc.status_code,
-        content={"error": exc.message}
+        status_code=status_code,
+        content={"error": message},
     )
 
 app.add_middleware(

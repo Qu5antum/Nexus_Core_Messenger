@@ -5,6 +5,7 @@ from src.database.db import AsyncSession, get_session
 from src.services.auth_service import AuthService
 from src.api.schemas.user_schema import UserCreate
 from src.auth.jwt_handler import JWTHandler
+from src.api.schemas.token_schema import RefreshTokenRequest
 
 jwt_handler = JWTHandler()
 
@@ -36,7 +37,7 @@ async def login(
 
 @auth_route.post("/refresh", status_code=201)
 async def refresh(
-    token: str = Body(..., embed=True),
+    body: RefreshTokenRequest,
     auth_service: AuthService = Depends(get_auth_service)
 ):
-    return await auth_service.refresh_token(refresh_token=token)
+    return await auth_service.refresh_token(refresh_token=body.token)

@@ -19,3 +19,7 @@ class TokenPayload(BaseModel):
 class TokenData(BaseModel):
     username: Optional[str] = None
     role: str = UserRole.USER
+
+
+class RefreshTokenRequest(BaseModel):
+    token: str

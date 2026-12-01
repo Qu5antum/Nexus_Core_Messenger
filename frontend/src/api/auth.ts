@@ -1,5 +1,10 @@
 import api from './client'
 
+export type RefreshTokenResponse = {
+    access_token: string
+    token_type: string
+}
+
 export const register = (data: any) => api.post('/api/user/register', data).then(r => r.data)
 
 export const login = (username: string, password: string) => {
@@ -9,4 +14,5 @@ export const login = (username: string, password: string) => {
     return api.post('/api/user/login', params).then(r => r.data)
 }
 
-export const refresh = (token: string) => api.post('/api/user/refresh', { token }).then(r => r.data)
+export const refresh = (token: string) =>
+    api.post<RefreshTokenResponse>('/api/user/refresh', { token }).then(response => response.data)
