@@ -55,11 +55,3 @@ class MessageAttachmentService:
                 )
             }
         )
-
-    async def delete_files_in_attachments(self, message_id: UUID) -> None:
-        attachments = await self.attachment_repo.get_attachments_by_message_id(message_id=message_id)
-
-        for attachment in attachments:
-            await self.file_service.delete_file(file_key=attachment.file_key)
-
-            logger.info(f"File in attachment deleted, file key: {attachment.file_key}")

@@ -5,7 +5,7 @@ from typing import Optional
 from datetime import datetime
 
 from .base_repository import BaseRepository
-from src.database.models import Message, Chat, ChatParticipant
+from src.database.models import Message
 
 
 class MessageRepository(BaseRepository):
@@ -24,6 +24,10 @@ class MessageRepository(BaseRepository):
     async def search_message(self, message_text: str, chatId: UUID):
         result = await self.session.execute(
             select(self.model)
+            .options(
+                selectinload(self.model.attachments),
+                selectinload(self.model.sender)
+            )
             .where(
                 self.model.chat_id == chatId,
                 self.model.text.ilike(f"%{message_text}%")

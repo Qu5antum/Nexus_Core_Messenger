@@ -383,7 +383,6 @@ class MessageService:
 
         return message
 
-    # need to fix 
     async def search_messages(self, messageText: str, chatId: UUID, user: User) -> list[MessageResponse]:
         await self.helper.get_chat_or_404(chatId=chatId)
 
