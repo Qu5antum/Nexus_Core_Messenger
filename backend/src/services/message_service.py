@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import json
 
 from src.database.db import AsyncSession
-from src.database.models import User, MessageType, Message
+from src.database.models import User, MessageType, Message, MessageAttachment
 from src.repositories.message_repository import MessageRepository
 from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate
 from src.exception_handlers.db_exception import DatabaseException
@@ -372,6 +372,7 @@ class MessageService:
 
         return message
 
+    # need to fix 
     async def search_messages(self, messageText: str, chatId: UUID, user: User) -> list[MessageResponse]:
         await self.helper.get_chat_or_404(chatId=chatId)
 
@@ -424,25 +425,49 @@ class MessageService:
 
             raise NotFoundException("Some chats does not exists")
 
+        source_attachments = getattr(message, "attachments", None) or []
+
         try:
-            new_messages = []
+            new_messages: list[Message] = []
+            target_chat_ids: list[UUID] = []
 
             for chat_id in unique_chat_ids:
                 if message.chat_id == chat_id:
                     continue
 
+                new_attachments = [
+                    MessageAttachment(
+                        file_name=att.file_name,
+                        file_key=att.file_key,
+                        mime_type=att.mime_type,
+                        size=att.size,
+                        duration=att.duration,
+                    )
+                    for att in source_attachments
+                ]
+
                 new_message = Message(
-                    chat_id = chat_id,
-                    sender_id = message.sender_id,
-                    text = message.text,
-                    message_type = message.message_type,
-                    forwarded_from_message_id = message.id,
-                    attachments = message.attachments
+                    chat_id=chat_id,
+                    sender_id=current_user_id,
+                    text=message.text,
+                    message_type=message.message_type,
+                    forwarded_from_message_id=message.id,
+                    attachments=new_attachments,
                 )
 
                 new_messages.append(new_message)
+                target_chat_ids.append(chat_id)
 
-            await self.message_repo.add_all(new_messages)
+            if not new_messages:
+                logger.info(
+                    "Message successfully forwarded to chats",
+                    extra={"message_id": str(message_id)}
+                )
+                
+                return "Message successfully forwarded to chats"
+
+            self.session.add_all(new_messages)
+            await self.session.commit()
 
             for chat_id in unique_chat_ids:
                 await self.redis.delete(self._get_messages_by_chat_cache_key(chat_id))
@@ -454,7 +479,7 @@ class MessageService:
             logger.info(f"Message removed from redis cache, message_id: {message_id}")
 
             logger.info(
-                "Message successfulle forwarded to chats",
+                "Message successfully forwarded to chats",
                 extra={"message_id": str(message_id)}
             )
 

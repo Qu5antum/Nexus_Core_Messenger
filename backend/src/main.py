@@ -21,6 +21,7 @@ from src.redis.redis_service import RedisService
 from src.subscriber.chat_subsriber import ChatSubscriber
 from src.repositories.chat_participant_repository import ChatParticipantRepository
 from src.core.config import settings
+from src.exception_handlers.file_exception import FileNotFoundException
 
 setup_logging()
 logger = logging.getLogger("errors")
@@ -75,26 +76,38 @@ app = FastAPI(
 
 app.middleware("http")(logging_middleware)
 
-@app.exception_handler(BaseAppException)
-async def app_exception_handler(request: Request, exc: BaseAppException) -> JSONResponse:
-    status_code = getattr(exc, "status_code", 500)
-    message = getattr(exc, "message", None) or str(exc) or "Internal server error"
+@app.exception_handler(FileNotFoundException)
+async def file_not_found_exception_handler(
+    request: Request,
+    exc: FileNotFoundException,
+) -> JSONResponse:
+    status_code = getattr(exc, "status_code", 404)
+    message = getattr(exc, "message", None) or str(exc) or "File not found"
 
-    if status_code >= 500:
-        logger.error(
-            "Unhandled application exception",
-            exc_info=True,
-            extra={"path": request.url.path, "status_code": status_code},
-        )
-    else:
-        logger.warning(
-            message,
-            extra={"path": request.url.path, "status_code": status_code},
-        )
+    logger.warning(
+        message,
+        extra={"path": request.url.path, "status_code": status_code},
+    )
 
     return JSONResponse(
         status_code=status_code,
         content={"error": message},
+    )
+
+
+@app.exception_handler(BaseAppException)
+async def app_exception_handler(
+    request: Request,
+    exc: BaseAppException,
+) -> JSONResponse:
+    logger.error(
+        "Unhandled exception",
+        exc_info=True,
+        extra={"path": request.url.path},
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.message},
     )
 
 app.add_middleware(

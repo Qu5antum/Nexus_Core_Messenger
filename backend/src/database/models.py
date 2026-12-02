@@ -57,6 +57,8 @@ class User(Base):
         nullable=False
     )
 
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=True)
+
     avatar_url: Mapped[str] = mapped_column(nullable=True)
 
     role: Mapped[UserRole] = mapped_column(default=UserRole.USER)
@@ -191,7 +193,8 @@ class MessageAttachment(Base):
 
     file_key: Mapped[str] = mapped_column(
         nullable=False,
-        unique=True
+        unique=False,
+        index=True
     )
 
     mime_type: Mapped[str] = mapped_column(
