@@ -5,6 +5,7 @@ from fastapi import UploadFile
 from fastapi.responses import FileResponse
 from pathlib import Path
 import json
+from sqlalchemy import select
 
 from src.database.db import AsyncSession
 from src.api.schemas.user_schema import UserOut, UserUpdate
@@ -15,6 +16,8 @@ from src.services.file_service import FileService
 from .helper import Helper
 from src.exception_handlers.file_exception import FileNotFoundException
 from src.redis.redis_service import RedisService
+
+from src.database.models import User
 
 logger = logging.getLogger("user")
 

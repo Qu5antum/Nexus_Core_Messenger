@@ -236,7 +236,11 @@ class MessageService:
         await self.helper.get_chat_or_404(chatId=chat_id)
         await self.helper.get_participant_or_400(userId=sender_id, chatId=chat_id)
 
-        message = await self.message_repo.get_message_with_chat_id_sender_id(chat_id=chat_id, sender_id=sender_id, message_id=message_id)
+        message = await self.message_repo.get_message_with_chat_id_sender_id(
+            chat_id=chat_id,
+            sender_id=sender_id,
+            message_id=message_id,
+        )
 
         if not message:
             logger.warning(
@@ -244,49 +248,56 @@ class MessageService:
                 extra={
                     "chat_id": str(chat_id),
                     "message_id": str(message_id),
-                    "sender_id": str(sender_id)
-                }
+                    "sender_id": str(sender_id),
+                },
             )
-
             raise NotFoundException("Message not found")
 
-        await self.attachment_service.delete_files_in_attachments(message_id=message_id)
+        attachments = await self.attachment_repo.get_attachments_by_message_id(message_id=message_id)
+        file_keys = {att.file_key for att in attachments if att.file_key}
 
         try:
             await self.message_repo.delete(id=message_id)
-                        
-            await self.redis.delete(self._get_messages_by_chat_cache_key(chat_id))
-
-            logger.info(f"Messages in chat removed from redis cache: {chat_id}")
-            
-            await self.redis.delete(self._get_message_by_id_cache_key(message_id))
-
-            logger.info(f"Message removed from redis cache, message_id: {message_id}")
-
-            logger.info(
-                "Message successfully deleted",
-                extra={
-                    "message_id": str(message_id),
-                    "user_id": str(sender_id)
-                }
-            )
-
-            return {"detail": "Message deleted"}
 
         except (SQLAlchemyError, IntegrityError) as e:
             await self.session.rollback()
-
             logger.error(
                 f"Database error, message not deleted: {e}",
                 exc_info=True,
                 extra={
                     "chat_id": str(chat_id),
                     "sender_id": str(sender_id),
-                    "message_id": str(message_id)
-                }
+                    "message_id": str(message_id),
+                },
             )
-
             raise DatabaseException("Database error, message not deleted") from e
+
+        for file_key in file_keys:
+            remaining_count = await self.attachment_repo.count_attachments_that_has_same_file_key(file_key)
+
+            if remaining_count == 0:
+                try:
+                    await self.file_service.delete_file(file_key=file_key)
+                    logger.info(f"File in attachment deleted, file key: {file_key}")
+
+                except Exception as e:
+                    logger.warning(f"Failed to delete file from storage, file_key={file_key}: {e}")
+
+        await self.redis.delete(self._get_messages_by_chat_cache_key(chat_id))
+        logger.info(f"Messages in chat removed from redis cache: {chat_id}")
+
+        await self.redis.delete(self._get_message_by_id_cache_key(message_id))
+        logger.info(f"Message removed from redis cache, message_id: {message_id}")
+
+        logger.info(
+            "Message successfully deleted",
+            extra={
+                "message_id": str(message_id),
+                "user_id": str(sender_id),
+            },
+        )
+
+        return {"detail": "Message deleted"}
 
     async def get_messages_in_chat(self, chatId: UUID, user: User) -> list[MessageResponse]:
         cache_key = self._get_messages_by_chat_cache_key(chatId)

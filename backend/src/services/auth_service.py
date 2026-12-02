@@ -44,6 +44,14 @@ class AuthService:
 
             raise UnauthorizedException("Invalid credentials.")
 
+        if not user.is_active:
+            logger.warning(
+                "Inactive user login attempt",
+                extra={"user_id": str(user.id)},
+            )
+            
+            raise UnauthorizedException("User is inactive.")
+
         user_id_str = str(user.id)
         access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
@@ -111,6 +119,14 @@ class AuthService:
             )
 
             raise NotFoundException("User not found.")
+
+        if not user.is_active:
+            logger.warning(
+                "Inactive user refresh token attempt",
+                extra={"user_id": str(user.id)},
+            )
+
+            raise UnauthorizedException("User is inactive.")
 
         access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 

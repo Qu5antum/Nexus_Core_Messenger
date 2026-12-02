@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, func
 from uuid import UUID
 from typing import Optional
 from sqlalchemy.orm import selectinload
@@ -26,3 +26,12 @@ class MessageAttachmentRepository(BaseRepository):
         )
 
         return result.scalars().all()
+
+    async def count_attachments_that_has_same_file_key(self, file_key: str) -> int:
+        stmt = select(func.count(self.model.id)).where(
+            self.model.file_key == file_key
+        )
+
+        result = await self.session.execute(stmt)
+        
+        return result.scalar_one()

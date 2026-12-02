@@ -9,6 +9,7 @@ from src.database.models import UserRole
 class UserBase(BaseModel):
     username: str
     phone_number: str
+    is_active: bool
     description: str | None = None
     avatar_url: str | None = None
 

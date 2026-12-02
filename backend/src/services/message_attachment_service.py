@@ -62,4 +62,4 @@ class MessageAttachmentService:
         for attachment in attachments:
             await self.file_service.delete_file(file_key=attachment.file_key)
 
-        logger.info("Files in attachments deleted")
+            logger.info(f"File in attachment deleted, file key: {attachment.file_key}")
