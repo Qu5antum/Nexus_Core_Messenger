@@ -123,7 +123,7 @@ class UserService:
 
             user.avatar_url = file_key
 
-            await self.user_repo.update(id=current_user_id, data=data)
+            await self.user_repo.update(user, data)
 
             await self.redis.delete(self._get_user_by_id_cache_key(current_user_id))
             await self.redis.delete(self._get_user_profile_by_id_cache_key(current_user_id))

@@ -22,28 +22,28 @@ class Helper:
 		self.chat_participant_repo = ChatParticipantRepository(session=self.session)
 		self.message_repo = MessageRepository(session=self.session)
 
-	async def get_chat_or_404(self, chatId: UUID) -> Optional[Chat]:
-		chat = await self.chat_repo.get(id=chatId)
+	async def get_chat_or_404(self, chat_id: UUID) -> Optional[Chat]:
+		chat = await self.chat_repo.get(chat_id)
 
 		if not chat:
 			logger.warning(
 				"Chat not found",
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			raise NotFoundException("Chat not found")
 
 		return chat
 
-	async def get_owner_or_403(self, ownerId: UUID, chatId: UUID) -> Optional[Chat]:
-		is_owner = await self.chat_repo.get_chat_by_owner_id(owner_id=ownerId, chat_id=chatId)
+	async def get_owner_or_403(self, owner_id: UUID, chat_id: UUID) -> Optional[Chat]:
+		is_owner = await self.chat_repo.get_chat_by_owner_id(owner_id, chat_id)
 		
 		if not is_owner:
 			logger.warning(
 				"User not owner of this chat",
 				extra={
-					"chat_id": str(chatId),
-					"user_id": str(ownerId)
+					"chat_id": str(chat_id),
+					"user_id": str(owner_id)
 				}
 			)
 
@@ -51,18 +51,18 @@ class Helper:
 
 		return is_owner
 
-	async def get_participant_or_403(self, userId: UUID, chatId: UUID) -> Optional[ChatParticipant]:
+	async def get_participant_or_403(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		participant = await self.chat_participant_repo.is_participant(
-			userId=userId,
-			chatId=chatId
+			user_id,
+			chat_id
 		)
 
 		if not participant:
 			logger.warning(
 				"User not participant in chat",
 				extra={
-					"chat_id": str(chatId),
-					"user_id": str(userId)
+					"chat_id": str(chat_id),
+					"user_id": str(user_id)
 				}
 			)
 
@@ -83,13 +83,13 @@ class Helper:
 
 		return participant
 
-	async def get_message_or_404(self, messageId: UUID) -> Optional[Message]:
-		message = await self.message_repo.get(id=messageId)
+	async def get_message_or_404(self, message_id: UUID) -> Optional[Message]:
+		message = await self.message_repo.get(message_id)
 
 		if not message:
 			logger.warning(
 				"Message not found",
-				extra={"message_id": str(messageId)}
+				extra={"message_id": str(message_id)}
 			)
 
 			raise NotFoundException("Message not found")

@@ -29,9 +29,9 @@ async def get_chat_service(session: AsyncSession = Depends(get_session)):
 async def create_private_chat(
 	phone_number: str,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.create_private_chat(phone_number=phone_number, current_user=user)
+	return await chat_service.create_private_chat(phone_number, user.id)
 
 
 @chat_route.post("/chat/group_chat/create", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
@@ -40,14 +40,14 @@ async def create_group_chat(
 	description: str | None = Form(None),
 	file: UploadFile | None = None,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
 	chat_create = ChatCreate(
 		title=title,
 		description=description,
 	)
 
-	return await chatService.create_group_chat(chat=chat_create, user=user, file=file)
+	return await chat_service.create_group_chat(chat_create, user.id, file)
 
 
 @chat_route.patch("/chat/{chat_id}/chat_update", response_model=ChatResponse, status_code=200)
@@ -58,7 +58,7 @@ async def update_chat(
 	owner_id: UUID | None = Form(None),
 	file: UploadFile | None = None,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
 	chat_update = ChatUpdate(
 		title=title,
@@ -66,66 +66,66 @@ async def update_chat(
 		owner_id=owner_id
 	)
 
-	return await chatService.update_chat(chatId=chat_id, chatUpdate=chat_update, user=user, file=file)
+	return await chat_service.update_chat(chat_id, chat_update, file)
 
 
 @chat_route.get("/chat/{chat_id}/avatar", status_code=200)
 async def get_chat_avatar(
 	chat_id: UUID,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.get_chat_avatar_image(chat_id=chat_id, user_id=user.id)
+	return await chat_service.get_chat_avatar_image(chat_id=chat_id, user_id=user.id)
 
 
 @chat_route.delete("/chat/{chat_id}/delete", dependencies=[Depends(limit_chat)], status_code=200)
 async def delete_chat(
 	chat_id: UUID,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.delete_chat(chatId=chat_id, user=user)
+	return await chat_service.delete_chat(chat_id, user.id)
 
 
 @chat_route.get("/chat/all", response_model=list[ChatResponse], status_code=200)
 async def get_chats(
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.get_user_chats(user=user)
+	return await chat_service.get_user_chats(user=user)
 
 
 @chat_route.get("/chat/{chat_id}", response_model=ChatResponse, status_code=200)
 async def get_chat(
 	chat_id: UUID,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.get_chat_by_id(chatId=chat_id, user=user)
+	return await chat_service.get_chat_by_id(chatId=chat_id, user=user)
 
 
 @chat_route.get("/user/{user_id}/chat/all", response_model=list[CommonChatResponse], status_code=200)
 async def get_users_common_chats(
 	user_id: UUID,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.get_users_common_groups(user_id=user_id, current_user_id=user.id)
+	return await chat_service.get_users_common_groups(user_id=user_id, current_user_id=user.id)
 
 
 @chat_route.put("/chat/{chat_id}/read", status_code=200)
 async def mark_chat_as_read(
     chat_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-    return await chatService.mark_chat_as_read(chat_id=chat_id, current_user_id=user.id)
+    return await chat_service.mark_chat_as_read(chat_id=chat_id, current_user_id=user.id)
 
 
 @chat_route.get("/chat/{chat_id}/unread_messages", status_code=200)
 async def get_unread_messages_count(
 	chat_id: UUID, 
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chatService: ChatService = Depends(get_chat_service)
+	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chatService.get_unread_messages_count(chat_id=chat_id, current_user_id=user.id)
+	return await chat_service.get_unread_messages_count(chat_id=chat_id, current_user_id=user.id)

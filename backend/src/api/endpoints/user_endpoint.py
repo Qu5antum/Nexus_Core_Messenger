@@ -24,17 +24,17 @@ async def get_user_service(session: AsyncSession = Depends(get_session)):
 async def get_user_by_phone_number(
     phone_number: str,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    userService: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service)
 ):
-    return await userService.get_user_by_phone_number(phone_number=phone_number)
+    return await user_service.get_user_by_phone_number(phone_number=phone_number)
 
 
 @user_route.get("/user/profile", response_model=UserOut, status_code=200)
 async def get_current_user_profile(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    userService: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service)
 ):
-    return await userService.get_current_user_profile(user.id)
+    return await user_service.get_current_user_profile(user.id)
 
 
 @user_route.patch("/user/update/profile", status_code=200)
@@ -44,7 +44,7 @@ async def update_profile(
     description: str | None = Form(None),
     avatar_upload_file: UploadFile | None = File(None),
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    userService: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service)
 ):
     user_update = UserUpdate(
         username=username,
@@ -52,7 +52,7 @@ async def update_profile(
         description=description,
     )
 
-    return await userService.update_profile(
+    return await user_service.update_profile(
         current_user_id=user.id,
         user_update=user_update,
         avatar_file=avatar_upload_file,
@@ -62,24 +62,24 @@ async def update_profile(
 @user_route.get("/user/avatar", status_code=200)
 async def get_current_user_avatar_image(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    userService: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service)
 ):
-    return await userService.get_user_avatar_profile(user_id=user.id)
+    return await user_service.get_user_avatar_profile(user_id=user.id)
 
 
 @user_route.get("/user/{user_id}/profile", response_model=UserOut, status_code=200)
 async def get_user_profile(
     user_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    userService: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service)
 ):
-    return await userService.get_user_profile_by_id(user_id)
+    return await user_service.get_user_profile_by_id(user_id)
 
 
 @user_route.get("/user/{user_id}/avatar", status_code=200)
 async def get_user_avatar_image(
     user_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    userService: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service)
 ):
-    return await userService.get_user_avatar_profile(user_id=user_id)
+    return await user_service.get_user_avatar_profile(user_id=user_id)

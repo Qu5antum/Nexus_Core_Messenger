@@ -8,15 +8,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 class AbstractRepository(ABC):
     @abstractmethod
-    async def create(self, data: dict):
+    async def create(self, data: dict) -> Any:
         raise NotImplementedError
     
     @abstractmethod
-    async def get(self, id: UUID):
+    async def get(self, id: UUID) -> Any:
         raise NotImplementedError
-    
+
+    @abstractmethod
+    async def get_obj(self, id: UUID) -> Any:
+        raise NotImplementedError
+
     @abstractmethod
     async def get_all(self):
+        raise NotImplementedError
+
+    @abstractmethod
+    async def update(self, obj: Any, data: Dict[str, Any]) -> Any:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def delete(self, obj: Any) -> Any:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def add_all(self, obj_list: Sequence[Any]) -> None:
         raise NotImplementedError
 
 
@@ -56,14 +72,11 @@ class BaseRepository(AbstractRepository):
 
         return result.scalars().all()
     
-    async def update(self, id: UUID, data: Dict[str, Any]) -> Any:
-        obj = await self.session.get(self.model, id)
-  
+    async def update(self, obj: Any, data: Dict[str, Any]) -> Any:
         try:
-            if obj: 
-                for key, value in data.items():
-                    if hasattr(obj, key):
-                        setattr(obj, key, value)
+            for key, value in data.items():
+                if hasattr(obj, key):
+                    setattr(obj, key, value)
             
             await self.session.commit()
             await self.session.refresh(obj)
@@ -74,19 +87,15 @@ class BaseRepository(AbstractRepository):
             await self.session.rollback()
             raise
 
-    async def delete(self, id: UUID) -> Any:
+    async def delete(self, obj: Any) -> Any:
         try:
-            obj = await self.session.get(self.model, id)
-
-            if not obj:
-                return None
-
             await self.session.delete(obj)
             await self.session.commit()
 
             return obj
         
         except:
+            await self.session.rollback()
             raise
 
     async def add_all(self, obj_list: Sequence[Any]) -> None:

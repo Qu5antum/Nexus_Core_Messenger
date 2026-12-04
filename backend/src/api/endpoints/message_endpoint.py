@@ -31,13 +31,13 @@ async def send_message(
     message: str | None = Form(None),
     file: UploadFile | None = File(None),
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
     message = MessageRequest(
         text=message
     )
 
-    return await messageService.send_message(
+    return await message_service.send_message(
         chat_id=chat_id, 
         sender_id=user.id, 
         message_create=message,
@@ -50,9 +50,9 @@ async def edit_message(
     message_id: UUID,
     message_update: MessageUpdate,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
-    return await messageService.edit_message(
+    return await message_service.edit_message(
         chat_id=chat_id,
         message_id=message_id,
         sender_id=user.id,
@@ -65,9 +65,9 @@ async def delete_message(
     chat_id: UUID,
     message_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
-    return await messageService.delete_message(
+    return await message_service.delete_message(
         chat_id=chat_id,
         message_id=message_id,
         sender_id=user.id
@@ -78,9 +78,9 @@ async def delete_message(
 async def get_messages_in_chat(
     chat_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
-    return await messageService.get_messages_in_chat(
+    return await message_service.get_messages_in_chat(
         user.id,
         chat_id
     )
@@ -90,25 +90,25 @@ async def get_messages_in_chat(
 async def get_message_by_id(
     message_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
-    return await messageService.get_message_by_id(
-        messageId=message_id,
-        user=user
+    return await message_service.get_message_by_id(
+        message_id,
+        user.id
     )
 
 
 @message_route.get("/chat/{chat_id}/message/search_message", dependencies=[Depends(limit_message)], response_model=list[MessageResponse], status_code=200)
 async def search_message(
     chat_id: UUID,
-    messageText: str,
+    message_text: str,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
-    return await messageService.search_messages(
-        messageText=messageText,
-        chatId=chat_id,
-        user=user
+    return await message_service.search_messages(
+        message_text,
+        chat_id,
+        user.id
     )
 
 
@@ -117,9 +117,9 @@ async def forward_message(
     message_id: UUID,
     body: ForwardMessageSchema,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    messageService: MessageService = Depends(get_message_service)
+    message_service: MessageService = Depends(get_message_service)
 ):
-    return await messageService.forward_message(
+    return await message_service.forward_message(
         current_user_id=user.id,
         chat_ids=body.chat_ids,
         message_id=message_id

@@ -31,10 +31,10 @@ class UserRepository(BaseRepository):
 
         return result.scalar_one_or_none()
 
-    async def get_username_by_user_id(self, userId: UUID) -> str | None:
+    async def get_username_by_user_id(self, user_id: UUID) -> str | None:
         result = await self.session.execute(
             select(self.model.username)
-            .where(self.model.id == userId)
+            .where(self.model.id == user_id)
         )
 
         return result.scalar_one_or_none()

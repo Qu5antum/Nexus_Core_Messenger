@@ -48,7 +48,7 @@ class ChatService:
 	def _get_common_chats_of_user_cache_key(user_id: UUID) -> str:
 		return f"common_chats:{user_id}"
 
-	async def create_private_chat(self, phone_number: str, current_user: User) -> ChatResponse:
+	async def create_private_chat(self, phone_number: str, current_user_id: UUID) -> ChatResponse:
 		user_id = await self.user_repo.get_user_id_by_phone_number(phone_number=phone_number)
 
 		if not user_id:
@@ -59,17 +59,17 @@ class ChatService:
 
 			raise NotFoundException("User not found")
 
-		if user_id == current_user.id:
+		if user_id == current_user_id:
 			logger.warning(
 				"User can't create private chat for yourself",
-				extra={"user_id": str(current_user.id)}
+				extra={"user_id": str(current_user_id)}
 			)
 
 			raise BadRequestException("User can't create private chat for yourself")
 
 		chat_participant = await self.chat_participant_repo.get_private_chat_of_two_user(
 			user_id=user_id,
-			current_user_id=current_user.id
+			current_user_id=current_user_id
 		)
 
 		if chat_participant and not chat_participant.is_group:
@@ -83,7 +83,7 @@ class ChatService:
 
 			await self.chat_participant_repo.create(
 				chat_id=new_private_chat.id,
-				user_id=current_user.id
+				user_id=current_user_id
 			)
 
 			await self.chat_participant_repo.create(
@@ -94,9 +94,9 @@ class ChatService:
 			await self.session.commit()
 
 			await self.redis.delete(self._get_user_chats_cache_key(user_id))
-			await self.redis.delete(self._get_user_chats_cache_key(current_user.id))
+			await self.redis.delete(self._get_user_chats_cache_key(current_user_id))
 			await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
-			await self.redis.delete(self._get_common_chats_of_user_cache_key(current_user.id))
+			await self.redis.delete(self._get_common_chats_of_user_cache_key(current_user_id))
 
 			logger.info("User chat removed from redis cache")
 
@@ -104,7 +104,7 @@ class ChatService:
 				"New chat created, and chat participants added",
 				extra={
 						"to_user": user_id,
-						"current_user": current_user.id
+						"current_user": current_user_id
 					}
 				)
 	
@@ -117,14 +117,14 @@ class ChatService:
 				f"Database Error: {e}",
 				exc_info=True,
 				extra={
-					"to_user": user_id,
-					"current_user": current_user.id
+					"to_user": str(user_id),
+					"current_user": str(current_user_id)
 				}
 			)
 
 			raise DatabaseException("Database Error") from e
 
-	async def create_group_chat(self, chat: ChatCreate, user: User, file: UploadFile | None = None) -> ChatResponse:
+	async def create_group_chat(self, chat: ChatCreate, current_user_id: UUID, file: UploadFile | None = None) -> ChatResponse:
 		file_key: str | None = None
 
 		try:
@@ -132,7 +132,7 @@ class ChatService:
 				is_group=True,
 				title=chat.title,
 				description=chat.description,
-				owner_id=user.id
+				owner_id=current_user_id
 			)
 
 			if file:
@@ -147,25 +147,25 @@ class ChatService:
 
 			await self.chat_participant_repo.create(
 				chat_id=new_group_chat.id,
-				user_id=user.id
+				user_id=current_user_id
 			)
 
 			logger.info(
 				"New participant added to chat",
-				extra={"user_id": str(user.id)}
+				extra={"user_id": str(current_user_id)}
 			)
 
 			await self.session.commit()
 			await self.session.refresh(new_group_chat)
 
-			await self.redis.delete(self._get_user_chats_cache_key(user.id))
-			await self.redis.delete(self._get_common_chats_of_user_cache_key(user.id))
+			await self.redis.delete(self._get_user_chats_cache_key(current_user_id))
+			await self.redis.delete(self._get_common_chats_of_user_cache_key(current_user_id))
 
-			logger.info(f"User chats deleted from redis cache, user_id: {user.id}")
+			logger.info(f"User chats deleted from redis cache, user_id: {current_user_id}")
 
 			logger.info(
 				"New group chat created",
-				extra={"user_id": str(user.id)}
+				extra={"user_id": str(current_user_id)}
 			)
 	
 			return new_group_chat
@@ -176,31 +176,31 @@ class ChatService:
 			logger.error(
 				f"Database error, chat not created: {e}",
 				exc_info=True,
-				extra={"user_id": str(user.id)}
+				extra={"user_id": str(current_user_id)}
 			)
 
 			if file_key:
 				await self.file_service.delete_file(file_key=file_key)
 
-			raise DatabaseException("Database error, chat not created")
+			raise DatabaseException("Database error, chat not created") from e
 
-	async def update_chat(self, chatId: UUID, chatUpdate: ChatUpdate, user: User, file: UploadFile | None = None) -> ChatResponse:
-		chat = await self.helper.get_chat_or_404(chatId=chatId)
+	async def update_chat(self, chat_id: UUID, chat_update: ChatUpdate, current_user_id: UUID, file: UploadFile | None = None) -> ChatResponse:
+		chat = await self.helper.get_chat_or_404(chat_id)
 
 		if not chat.is_group:
 			logger.warning(
 				"This chat is not group you can't edit it",
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			raise BadRequestException("This chat is not group you can't edit it")
 
-		await self.helper.get_owner_or_403(ownerId=user.id, chatId=chatId)
+		await self.helper.get_owner_or_403(current_user_id, chat_id)
 
 		file_key: str | None = None
 
 		try:
-			data = chatUpdate.model_dump(exclude_unset=True, exclude_none=True)
+			data = chat_update.model_dump(exclude_unset=True, exclude_none=True)
 
 			if chat.chat_avatar_url and file:
 				await self.file_service.delete_file(file_key=chat.chat_avatar_url)
@@ -208,32 +208,32 @@ class ChatService:
 			if file:
 				file_key = (
 					await self.file_service.save_chat_avatar_file(
-						chat_id=chatId,
-						file=file
+						chat_id,
+						file
 					)
 				)
 
 			chat.chat_avatar_url = file_key
 
 			update_chat = await self.chat_repo.update(
-				id=chatId,
-				data=data
+				chat,
+				data
 			)
 
-			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chatId)
+			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chat_id)
 
 			for user_id in user_ids:
-				self._get_user_chat_by_id_cach_key(chatId, user_id)
+				await self.redis.delete(self._get_user_chat_by_id_cach_key(chat_id, user_id))
 				await self.redis.delete(self._get_user_chats_cache_key(user_id))
 				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-				logger.info(f"User chats deleted from redis cache, chat_id: {chatId}, user_id: {user_id}")
+				logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
 			
 			logger.info(
 				"Chat successfully updated",
 				extra={
-					"chat_id": str(chatId),
-					"user_id": str(user.id)
+					"chat_id": str(chat_id),
+					"user_id": str(current_user_id)
 				}
 			)
 	
@@ -246,44 +246,44 @@ class ChatService:
 				f"Database error, chat not updated {e}",
 				exc_info=True,
 				extra={
-					"chat_id": str(chatId),
-					"user_id": str(user.id)
+					"chat_id": str(chat_id),
+					"user_id": str(current_user_id)
 				}
 			)
 
 			raise DatabaseException("Chat not updated")
 
-	async def delete_chat(self, chatId: UUID, user: User) -> dict[str, str]:
-		chat = await self.helper.get_chat_or_404(chatId=chatId)
+	async def delete_chat(self, chat_id: UUID, current_user_id: UUID) -> dict[str, str]:
+		chat = await self.helper.get_chat_or_404(chat_id)
 
 		if not chat.is_group:
 			logger.warning(
 				"Chat is private you can't delete it",
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			raise BadRequestException("Chat is private you can't delete it")
 		
-		await self.helper.get_owner_or_403(ownerId=user.id, chatId=chatId)
+		await self.helper.get_owner_or_403(current_user_id, chat_id)
 
 		if chat.chat_avatar_url:
 			await self.file_service.delete_file(file_key=chat.chat_avatar_url)
 
 		try:
-			await self.chat_repo.delete(id=chatId)
+			await self.chat_repo.delete(chat)
 						
-			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chatId)
+			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chat_id)
 
 			for user_id in user_ids:
-				self._get_user_chat_by_id_cach_key(chatId, user_id)
+				await self.redis.delete(self._get_user_chat_by_id_cach_key(chat_id, user_id))
 				await self.redis.delete(self._get_user_chats_cache_key(user_id))
 				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-				logger.info(f"User chats deleted from redis cache, chat_id: {chatId}, user_id: {user_id}")
+				logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
 			
 			logger.info(
 				"Chat successfully deleted",
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			return {"detail": "Chat successfully deleted"}
@@ -294,32 +294,32 @@ class ChatService:
 			logger.error(
 				f"Database error, chat not deleted: {e}",
 				exc_info=True,
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			raise DatabaseException("Database error, chat not deleted") from e
 
-	async def delete_chat_for_admin(self, chatId: UUID) -> dict[str, str]:
-		chat = await self.helper.get_chat_or_404(chatId=chatId)
+	async def delete_chat_for_admin(self, chat_id: UUID) -> dict[str, str]:
+		chat = await self.helper.get_chat_or_404(chat_id)
 
 		if chat.chat_avatar_url:
 			await self.file_service.delete_file(file_key=chat.chat_avatar_url)
 
 		try:
-			await self.chat_repo.delete(id=chatId)
+			await self.chat_repo.delete(chat)
 			
-			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chatId)
+			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chat_id)
 
 			for user_id in user_ids:
-				self._get_user_chat_by_id_cach_key(chatId, user_id)
+				await self.redis.delete(self._get_user_chat_by_id_cach_key(chat_id, user_id))
 				await self.redis.delete(self._get_user_chats_cache_key(user_id))
 				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-				logger.info(f"User chats deleted from redis cache, chat_id: {chatId}, user_id: {user_id}")
+				logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
 
 			logger.info(
 				"Chat successfully deleted",
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			return {"detail": "Chat successfully deleted"}
@@ -330,16 +330,16 @@ class ChatService:
 			logger.error(
 				f"Database error, chat not deleted: {e}",
 				exc_info=True,
-				extra={"chat_id": str(chatId)}
+				extra={"chat_id": str(chat_id)}
 			)
 
 			raise DatabaseException("Database error, chat not deleted") from e
 
-	async def get_chat_by_id(self, chatId: UUID, user: User) -> ChatResponse:
-		await self.helper.get_chat_or_404(chatId=chatId)
-		await self.helper.get_participant_or_403(userId=user.id, chatId=chatId)
+	async def get_chat_by_id(self, chat_id: UUID, current_user_id: UUID) -> ChatResponse:
+		await self.helper.get_chat_or_404(chat_id)
+		await self.helper.get_participant_or_403(current_user_id, chat_id)
 
-		cache_key = self._get_user_chat_by_id_cach_key(chatId, user.id)
+		cache_key = self._get_user_chat_by_id_cach_key(chat_id, current_user_id)
 
 		cached_data = await self.redis.get(cache_key)
 		
@@ -349,8 +349,8 @@ class ChatService:
 			return ChatResponse.model_validate(json.loads(cached_data))
 
 		chat = await self.chat_repo.get_chat_if_private_title_as_username(
-			chatId=chatId,
-			current_user_id=user.id,
+			chat_id,
+
 		)
 
 		response = ChatResponse.model_validate(chat)
@@ -363,13 +363,13 @@ class ChatService:
 
 		logger.info(
 			"Successful response",
-			extra={"chat_id": str(chatId)},
+			extra={"chat_id": str(chat_id)},
 		)
 
 		return response
 
-	async def get_user_chats(self, user: User) -> list[ChatResponse]:
-		cache_key = self._get_user_chats_cache_key(user.id)
+	async def get_user_chats(self, current_user_id: UUID) -> list[ChatResponse]:
+		cache_key = self._get_user_chats_cache_key(current_user_id)
 
 		cached_data = await self.redis.get(cache_key)
 
@@ -381,14 +381,14 @@ class ChatService:
 				for item in json.loads(cached_data)
 			]
 		
-		chat_participants = await self.chat_participant_repo.get_user_participant_in_chats(userId=user.id)
+		chat_participants = await self.chat_participant_repo.get_user_participant_in_chats(current_user_id)
 
 		chat_ids = [
 			participant.chat_id
 			for participant in chat_participants
 		]
 
-		chats = await self.chat_repo.get_chats_by_ids(chatIds=chat_ids, current_user_id=user.id)
+		chats = await self.chat_repo.get_chats_by_ids(chat_ids, current_user_id)
 
 		serialized = [
 			ChatResponse.model_validate(chat).model_dump(mode="json")
@@ -403,7 +403,7 @@ class ChatService:
 
 		logger.info(
 			"Successful chat responses",
-			extra={"user_id": str(user.id)}
+			extra={"user_id": str(current_user_id)}
 		)
 
 		return [
@@ -412,9 +412,9 @@ class ChatService:
 		]
 
 	async def get_chat_avatar_image(self, chat_id: UUID, user_id: UUID) -> FileResponse:
-		chat = await self.helper.get_chat_or_404(chatId=chat_id)
+		chat = await self.helper.get_chat_or_404(chat_id)
 
-		await self.helper.get_participant_or_403(chatId=chat_id, userId=user_id)
+		await self.helper.get_participant_or_403(chat_id, user_id)
 
 		if not chat.is_group:
 			chat = await self.chat_repo.change_private_chat_avatar(chat_id=chat.id, current_user_id=user_id)
@@ -478,7 +478,7 @@ class ChatService:
 		]
 
 	async def mark_chat_as_read(self, chat_id: UUID, current_user_id: UUID) -> None:
-		await self.helper.get_chat_or_404(chatId=chat_id)
+		await self.helper.get_chat_or_404(chat_id)
 
 		particpant = await self.helper.get_participant_or_403(current_user_id, chat_id)
 		
@@ -488,7 +488,7 @@ class ChatService:
 		await self.session.refresh(particpant)
 
 	async def get_unread_messages_count(self, chat_id: UUID, current_user_id: UUID) -> int:
-		await self.helper.get_chat_or_404(chatId=chat_id)
+		await self.helper.get_chat_or_404(chat_id)
 
 		particpant = await self.helper.get_participant_or_403(current_user_id, chat_id)
 

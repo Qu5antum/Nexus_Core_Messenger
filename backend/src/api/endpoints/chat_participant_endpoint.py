@@ -31,12 +31,12 @@ async def add_participant_to_group_chat(
     chat_id: UUID,
     phone_number: str,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    chatParticipantService: ChatParticipantService = Depends(get_chat_participant_service)
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
 ):
-    return await chatParticipantService.add_participant_to_group_chat(
-        chatId=chat_id, 
-        phone_number=phone_number,
-        current_user=user
+    return await chat_participant_service.add_participant_to_group_chat(
+        chat_id,
+        phone_number,
+        user.id
     )
 
 
@@ -45,12 +45,12 @@ async def remove_participant(
     chat_id: UUID,
     participant_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    chatParticipantService: ChatParticipantService = Depends(get_chat_participant_service)
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
 ):
-    return await chatParticipantService.remove_participant_from_chat(
-        chatId=chat_id, 
-        participant_id=participant_id, 
-        current_user=user
+    return await chat_participant_service.remove_participant_from_chat(
+        chat_id, 
+        participant_id, 
+        user.id
     )
 
 
@@ -58,11 +58,11 @@ async def remove_participant(
 async def get_participants(
     chat_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    chatParticipantService: ChatParticipantService = Depends(get_chat_participant_service)
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
 ):
-    return await chatParticipantService.get_participants_chat(
-        chatId=chat_id,
-        user=user
+    return await chat_participant_service.get_participants_chat(
+        chat_id,
+        user.id
     )
 
 
@@ -70,9 +70,9 @@ async def get_participants(
 async def leave_chat(
     chat_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    chatParticipantService: ChatParticipantService = Depends(get_chat_participant_service)
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
 ):
-    return await chatParticipantService.leave_chat(
-        chatId=chat_id,
-        current_user=user
+    return await chat_participant_service.leave_chat(
+        chat_id,
+        user.id
     )

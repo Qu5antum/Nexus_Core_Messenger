@@ -12,14 +12,14 @@ class WebsocketHelper:
         self.chat_participant_repo = ChatParticipantRepository(self.session)
 
     async def get_related_user_ids(self, user_id: UUID) -> set[UUID]:
-        chat_participants = await self.chat_participant_repo.get_user_participant_in_chats(userId=user_id)
+        chat_participants = await self.chat_participant_repo.get_user_participant_in_chats(user_id)
                         
         chat_ids = [
             participant.chat_id
             for participant in chat_participants
         ]
 
-        chats = await self.chat_repo.get_chats_by_ids(chatIds=chat_ids, current_user_id=user_id)
+        chats = await self.chat_repo.get_chats_by_ids(chat_ids, user_id)
 
         user_ids: set[UUID] = set()
 

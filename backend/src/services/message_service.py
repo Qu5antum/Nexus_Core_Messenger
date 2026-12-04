@@ -179,8 +179,8 @@ class MessageService:
 
 
     async def edit_message(self, chat_id: UUID, message_id: UUID, sender_id: UUID, message_update: MessageUpdate) -> MessageResponse:
-        await self.helper.get_chat_or_404(chatId=chat_id)
-        await self.helper.get_participant_or_403(userId=sender_id, chatId=chat_id)
+        await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_participant_or_403(sender_id, chat_id)
 
         message = await self.message_repo.get_message_with_chat_id_sender_id(chat_id=chat_id, sender_id=sender_id, message_id=message_id)
 
@@ -204,8 +204,8 @@ class MessageService:
             )
 
             updated_message = await self.message_repo.update(
-                id=message_id,
-                data=data
+                message,
+                data
             )
             
             chat = await self.chat_repo.get_chat_with_participants(chat_id)
@@ -249,8 +249,8 @@ class MessageService:
             raise DatabaseException("Message not updated") from e
 
     async def delete_message(self, chat_id: UUID, message_id: UUID, sender_id: UUID) -> dict[str, str]:
-        await self.helper.get_chat_or_404(chatId=chat_id)
-        await self.helper.get_participant_or_403(userId=sender_id, chatId=chat_id)
+        await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_participant_or_403(sender_id, chat_id)
 
         message = await self.message_repo.get_message_with_chat_id_sender_id(
             chat_id=chat_id,
@@ -273,10 +273,11 @@ class MessageService:
         file_keys = {att.file_key for att in attachments if att.file_key}
 
         try:
-            await self.message_repo.delete(id=message_id)
+            await self.message_repo.delete(message)
 
         except (SQLAlchemyError, IntegrityError) as e:
             await self.session.rollback()
+
             logger.error(
                 f"Database error, message not deleted: {e}",
                 exc_info=True,
@@ -286,6 +287,7 @@ class MessageService:
                     "message_id": str(message_id),
                 },
             )
+
             raise DatabaseException("Database error, message not deleted") from e
 
         for file_key in file_keys:
@@ -337,7 +339,7 @@ class MessageService:
                 for item in json.loads(cached_data)
             ]
 
-        await self.helper.get_chat_or_404(chatId=chat_id)
+        await self.helper.get_chat_or_404(chat_id)
 
         await self.helper.get_participant_or_403(current_user_id, chat_id)
 
@@ -364,7 +366,7 @@ class MessageService:
             for message in messages
         ]
 
-    async def get_message_by_id(self, message_id: UUID, user: User) -> MessageResponse:
+    async def get_message_by_id(self, message_id: UUID, current_user_id: UUID) -> MessageResponse:
         cache_key = self._get_message_by_id_cache_key(message_id)
 
         cached_data = await self.redis.get(cache_key)
@@ -377,8 +379,8 @@ class MessageService:
             message = await self.helper.get_message_or_404(validated_data.id)
 
             await self.helper.get_participant_or_403(
-                userId=user.id,
-                chatId=validated_data.id
+                current_user_id,
+                validated_data.id
             )
 
             return message
@@ -386,8 +388,8 @@ class MessageService:
         message = await self.helper.get_message_or_404(message_id)
 
         await self.helper.get_participant_or_403(
-            userId=user.id,
-            chatId=message.chat_id
+            current_user_id,
+            message.chat_id
         )
 
         response = MessageResponse.model_validate(message)
@@ -408,24 +410,24 @@ class MessageService:
 
         return message
 
-    async def search_messages(self, messageText: str, chatId: UUID, user: User) -> list[MessageResponse]:
-        await self.helper.get_chat_or_404(chatId=chatId)
+    async def search_messages(self, message_text: str, chat_id: UUID, current_user_id: UUID) -> list[MessageResponse]:
+        await self.helper.get_chat_or_404(chat_id)
 
         await self.helper.get_participant_or_403(
-            userId=user.id,
-            chatId=chatId
+            current_user_id,
+            chat_id
         )
 
-        messages = await self.message_repo.search_message(message_text=messageText, chatId=chatId)
+        messages = await self.message_repo.search_message(message_text, chat_id)
 
         logger.info(
             "Messages response",
-            extra={"chat_id": str(chatId)}
+            extra={"chat_id": str(chat_id)}
         )
 
         return messages
 
-    async def forward_message(self, current_user_id: UUID, chat_ids: list[UUID], message_id: UUID):
+    async def forward_message(self, current_user_id: UUID, chat_ids: list[UUID], message_id: UUID) -> str:
         unique_chat_ids = list(set(chat_ids))
 
         message = await self.message_repo.get_message_by_user_id(

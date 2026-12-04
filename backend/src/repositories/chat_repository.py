@@ -30,11 +30,11 @@ class ChatRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def get_chat_if_private_title_as_username(self, chatId: UUID, current_user_id: UUID) -> Optional[Chat]:
+	async def get_chat_if_private_title_as_username(self, chat_id: UUID, current_user_id: UUID) -> Optional[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.chat_participants))
-			.where(self.model.id == chatId)
+			.where(self.model.id == chat_id)
 		)
 
 		chat = result.scalar_one_or_none()
@@ -46,18 +46,18 @@ class ChatRepository(BaseRepository):
 			)
 
 			username = await self.user_repo.get_username_by_user_id(
-				userId=other_participant.user_id
+				other_participant.user_id
 			)
 
 			chat.title = username
 
 		return chat
 
-	async def get_chats_by_ids(self, chatIds: list[UUID], current_user_id: UUID) -> list[Chat]:
+	async def get_chats_by_ids(self, chat_ids: list[UUID], current_user_id: UUID) -> list[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.chat_participants))
-			.where(self.model.id.in_(chatIds))
+			.where(self.model.id.in_(chat_ids))
 		)
 
 		chats = result.scalars().all()
@@ -70,7 +70,7 @@ class ChatRepository(BaseRepository):
 				)
 
 				username = await self.user_repo.get_username_by_user_id(
-					userId=other_participant.user_id
+					other_participant.user_id
 				)
 
 				chat.title = username
@@ -93,7 +93,7 @@ class ChatRepository(BaseRepository):
 			)
 
 			user_avatar_url = await self.user_repo.get_user_avatar_url_by_id(
-				user_id=other_participant.user_id
+				other_participant.user_id
 			)
 
 			chat.chat_avatar_url = user_avatar_url

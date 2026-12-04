@@ -43,30 +43,30 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def is_participant(self, userId: UUID, chatId: UUID) -> Optional[ChatParticipant]:
+	async def is_participant(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.where(
-				self.model.user_id == userId,
-				self.model.chat_id == chatId
+				self.model.user_id == user_id,
+				self.model.chat_id == chat_id
 			)
 		)
 
 		return result.scalar_one_or_none()
 
-	async def get_participants(self, chatId: UUID) -> list[ChatParticipant]:
+	async def get_participants(self, chat_id: UUID) -> list[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.user))
-			.where(self.model.chat_id == chatId)
+			.where(self.model.chat_id == chat_id)
 		)
 
 		return result.scalars().all()
 
-	async def get_user_participant_in_chats(self, userId: UUID) -> list[ChatParticipant]:
+	async def get_user_participant_in_chats(self, user_id: UUID) -> list[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
-			.where(self.model.user_id == userId)
+			.where(self.model.user_id == user_id)
 		)
 
 		return result.scalars().all()
