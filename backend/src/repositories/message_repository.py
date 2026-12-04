@@ -11,7 +11,7 @@ from src.database.models import Message, ChatParticipant
 class MessageRepository(BaseRepository):
     model = Message
 
-    async def get_all_messages_by_chat_id(self, chatId: UUID, userId: UUID):
+    async def get_all_messages_by_chat_id(self, chatId: UUID, userId: UUID) -> list[Message]:
         result = await self.session.execute(
             select(self.model)
             .options(
@@ -32,7 +32,7 @@ class MessageRepository(BaseRepository):
         
         return result.scalars().all()
 
-    async def search_message(self, message_text: str, chatId: UUID):
+    async def search_message(self, message_text: str, chatId: UUID) -> list[Message]:
         result = await self.session.execute(
             select(self.model)
             .options(
@@ -90,7 +90,7 @@ class MessageRepository(BaseRepository):
 
         return message_count or 0
 
-    async def get_message_by_user_id(self, user_id: UUID, message_id: UUID):
+    async def get_message_by_user_id(self, user_id: UUID, message_id: UUID) -> Optional[Message]:
         result = await self.session.execute(
             select(self.model)
             .options(selectinload(self.model.attachments))

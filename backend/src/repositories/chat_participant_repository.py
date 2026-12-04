@@ -1,6 +1,7 @@
 from uuid import UUID
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
+from typing import Optional
 
 from .base_repository import BaseRepository
 from src.database.models import ChatParticipant, Chat
@@ -9,7 +10,7 @@ from src.database.models import ChatParticipant, Chat
 class ChatParticipantRepository(BaseRepository):
 	model = ChatParticipant
 
-	async def get_private_chat_of_two_user(self, user_id: UUID, current_user_id: UUID):
+	async def get_private_chat_of_two_user(self, user_id: UUID, current_user_id: UUID) -> Optional[Chat]:
 		participant_subquery = (
 			select(self.model.chat_id)
 			.where(
@@ -42,7 +43,7 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def is_participant(self, userId: UUID, chatId: UUID):
+	async def is_participant(self, userId: UUID, chatId: UUID) -> Optional[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.where(
@@ -53,7 +54,7 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def get_participants(self, chatId: UUID):
+	async def get_participants(self, chatId: UUID) -> list[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.user))
@@ -62,7 +63,7 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalars().all()
 
-	async def get_user_participant_in_chats(self, userId: UUID):
+	async def get_user_participant_in_chats(self, userId: UUID) -> list[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.where(self.model.user_id == userId)

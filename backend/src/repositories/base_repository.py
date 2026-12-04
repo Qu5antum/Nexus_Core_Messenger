@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from sqlalchemy import select
 from uuid import UUID
-from typing import Dict, Any, Sequence
+from typing import Dict, Any, Sequence, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,7 +26,7 @@ class BaseRepository(AbstractRepository):
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def create(self, **kwargs):
+    async def create(self, **kwargs) -> Any:
         try:
             new_object = self.model(**kwargs)  
             self.session.add(new_object)
@@ -39,24 +39,24 @@ class BaseRepository(AbstractRepository):
 
         return new_object
 
-    async def get(self, id: UUID):
+    async def get(self, id: UUID) -> Any:
         obj = await self.session.get(self.model, id)
 
         return obj
     
-    async def get_obj(self, id: UUID):
+    async def get_obj(self, id: UUID) -> Optional[Any]:
         obj = await self.session.execute(
             select(self.model).where(self.model.id == id)
         )
 
         return obj.scalar_one_or_none()
      
-    async def get_all(self):
+    async def get_all(self) -> list[Any]:
         result = await self.session.execute(select(self.model))
 
         return result.scalars().all()
     
-    async def update(self, id: UUID, data: Dict[str, Any]):
+    async def update(self, id: UUID, data: Dict[str, Any]) -> Any:
         obj = await self.session.get(self.model, id)
   
         try:
@@ -74,7 +74,7 @@ class BaseRepository(AbstractRepository):
             await self.session.rollback()
             raise
 
-    async def delete(self, id: UUID):
+    async def delete(self, id: UUID) -> Any:
         try:
             obj = await self.session.get(self.model, id)
 
