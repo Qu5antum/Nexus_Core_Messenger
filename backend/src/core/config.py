@@ -1,27 +1,36 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parents[1]
+ENV_FILE = BASE_DIR / ".env"
+
 
 class Config(BaseSettings):
-    DB_HOST: str = "db"
-    DB_PORT: int = 5432
-    DB_USER: str = "postgres"
-    DB_PASS: str = "postgres"
-    DB_NAME: str = "chat_service_db"
+    DB_HOST: str
+    DB_PORT: int
+    DB_USER: str 
+    DB_PASS: str 
+    DB_NAME: str 
 
-    SECRET_KEY: str = "your-secret-key-change-me"
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    SECRET_KEY: str
+    ALGORITHM: str
+    ACCESS_TOKEN_EXPIRE_MINUTES: int
+    REFRESH_TOKEN_EXPIRE_DAYS: int
 
-    UPLOAD_DIR: Path = Path("uploads")
-    AVATAR_DIR: Path = Path("avatars")
+    UPLOAD_DIR: Path
+    AVATAR_DIR: Path
 
-    APP_NAME: str = "Chating_service"
-    debug: bool = True
-    cors_origins: list[str] = ["*"]
+    APP_NAME: str
+    DEBUG: bool 
+    CORS_ORIGINS: list[str]
 
-    model_config = SettingsConfigDict(extra="ignore")
+    REDIS_URL: str
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     @property
     def URL_DATABASE(self) -> str:

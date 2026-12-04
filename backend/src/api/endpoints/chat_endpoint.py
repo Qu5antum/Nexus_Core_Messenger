@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, UploadFile, Form
+from fastapi import APIRouter, Depends, UploadFile, Form, Request
 from uuid import UUID
 
 from src.database.db import AsyncSession, get_session
@@ -7,6 +7,7 @@ from src.services.chat_service import ChatService
 from src.api.schemas.chat_schema import ChatResponse, ChatCreate, ChatUpdate, CommonChatResponse
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
+from src.redis.rate_limiter import RateLimiter
 
 redis_service = RedisService()
 
@@ -15,6 +16,10 @@ chat_route = APIRouter(
 	prefix="/api",
 	tags=["Chat"]
 )
+
+async def limit_chat(request: Request) -> None:
+    limiter: RateLimiter = request.app.state.chat_limiter
+    await limiter.check(request)
 
 async def get_chat_service(session: AsyncSession = Depends(get_session)):
 	return ChatService(session=session, redis_service=redis_service)
@@ -29,7 +34,7 @@ async def create_private_chat(
 	return await chatService.create_private_chat(phone_number=phone_number, current_user=user)
 
 
-@chat_route.post("/chat/group_chat/create", response_model=ChatResponse, status_code=201)
+@chat_route.post("/chat/group_chat/create", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
 async def create_group_chat(
 	title: str | None = Form(None),
 	description: str | None = Form(None),
@@ -73,7 +78,7 @@ async def get_chat_avatar(
 	return await chatService.get_chat_avatar_image(chat_id=chat_id, user_id=user.id)
 
 
-@chat_route.delete("/chat/{chat_id}/delete", status_code=200)
+@chat_route.delete("/chat/{chat_id}/delete", dependencies=[Depends(limit_chat)], status_code=200)
 async def delete_chat(
 	chat_id: UUID,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, UploadFile, File, Form
+from fastapi import APIRouter, Depends, UploadFile, File, Form, Request
 from uuid import UUID
 
 from src.database.db import AsyncSession, get_session
@@ -7,6 +7,7 @@ from src.services.message_service import MessageService
 from src.api.schemas.message_schema import MessageResponse, MessageRequest, MessageUpdate, ForwardMessageSchema
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
+from src.redis.rate_limiter import RateLimiter
 
 
 message_route = APIRouter(
@@ -15,6 +16,10 @@ message_route = APIRouter(
 )
 
 redis_service = RedisService()
+
+async def limit_message(request: Request) -> None:
+    limiter: RateLimiter = request.app.state.message_limiter
+    await limiter.check(request)
 
 async def get_message_service(session: AsyncSession = Depends(get_session)):
     return MessageService(session=session, redis_service=redis_service)
@@ -39,7 +44,7 @@ async def send_message(
         file=file
     )
 
-@message_route.put("/chat/{chat_id}/message/{message_id}/update", response_model=MessageResponse, status_code=200)
+@message_route.put("/chat/{chat_id}/message/{message_id}/update", dependencies=[Depends(limit_message)], response_model=MessageResponse, status_code=200)
 async def edit_message(
     chat_id: UUID,
     message_id: UUID,
@@ -55,7 +60,7 @@ async def edit_message(
     )
 
 
-@message_route.delete("/chat/{chat_id}/message/{message_id}/delete", status_code=200)
+@message_route.delete("/chat/{chat_id}/message/{message_id}/delete", dependencies=[Depends(limit_message)], status_code=200)
 async def delete_message(
     chat_id: UUID,
     message_id: UUID,
@@ -93,7 +98,7 @@ async def get_message_by_id(
     )
 
 
-@message_route.get("/chat/{chat_id}/message/search_message", response_model=list[MessageResponse], status_code=200)
+@message_route.get("/chat/{chat_id}/message/search_message", dependencies=[Depends(limit_message)], response_model=list[MessageResponse], status_code=200)
 async def search_message(
     chat_id: UUID,
     messageText: str,
@@ -107,7 +112,7 @@ async def search_message(
     )
 
 
-@message_route.post("/chat/message/{message_id}/forward_message", status_code=201)
+@message_route.post("/chat/message/{message_id}/forward_message", dependencies=[Depends(limit_message)], status_code=201)
 async def forward_message(
     message_id: UUID,
     body: ForwardMessageSchema,
