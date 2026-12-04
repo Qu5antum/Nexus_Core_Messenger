@@ -38,7 +38,7 @@ async def send_message(
     )
 
     return await messageService.send_message(
-        chatId=chat_id, 
+        chat_id=chat_id, 
         sender_id=user.id, 
         message_create=message,
         file=file
@@ -81,8 +81,8 @@ async def get_messages_in_chat(
     messageService: MessageService = Depends(get_message_service)
 ):
     return await messageService.get_messages_in_chat(
-        chatId=chat_id,
-        user=user
+        user.id,
+        chat_id
     )
 
 

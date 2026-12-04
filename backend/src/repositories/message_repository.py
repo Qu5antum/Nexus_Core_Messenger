@@ -5,20 +5,31 @@ from typing import Optional
 from datetime import datetime
 
 from .base_repository import BaseRepository
-from src.database.models import Message
+from src.database.models import Message, ChatParticipant
 
 
 class MessageRepository(BaseRepository):
     model = Message
 
-    async def get_all_messages_by_chat_id(self, chatId: UUID):
+    async def get_all_messages_by_chat_id(self, chatId: UUID, userId: UUID):
         result = await self.session.execute(
             select(self.model)
-            .options(selectinload(self.model.sender))
-            .options(selectinload(self.model.attachments))
-            .where(self.model.chat_id == chatId)
+            .options(
+                selectinload(self.model.sender),
+                selectinload(self.model.attachments),
+            )
+            .join(
+                ChatParticipant,
+                (ChatParticipant.chat_id == self.model.chat_id)
+                & (ChatParticipant.user_id == userId),
+            )
+            .where(
+                self.model.chat_id == chatId,
+                self.model.sent_at >= ChatParticipant.joined_at,
+            )
+            .order_by(self.model.sent_at.asc())
         )
-
+        
         return result.scalars().all()
 
     async def search_message(self, message_text: str, chatId: UUID):
@@ -39,8 +50,10 @@ class MessageRepository(BaseRepository):
     async def get_message_with_sender(self, messageId: UUID) -> Optional[Message]:
         result = await self.session.execute(
             select(self.model)
-            .options(selectinload(self.model.sender))
-            .options(selectinload(self.model.attachments))
+            .options(
+                selectinload(self.model.sender),
+                selectinload(self.model.attachments)
+            )
             .where(self.model.id == messageId)
         )
 

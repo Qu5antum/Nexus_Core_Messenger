@@ -337,7 +337,7 @@ class ChatService:
 
 	async def get_chat_by_id(self, chatId: UUID, user: User) -> ChatResponse:
 		await self.helper.get_chat_or_404(chatId=chatId)
-		await self.helper.get_participant_or_400(userId=user.id, chatId=chatId)
+		await self.helper.get_participant_or_403(userId=user.id, chatId=chatId)
 
 		cache_key = self._get_user_chat_by_id_cach_key(chatId, user.id)
 
@@ -414,7 +414,7 @@ class ChatService:
 	async def get_chat_avatar_image(self, chat_id: UUID, user_id: UUID) -> FileResponse:
 		chat = await self.helper.get_chat_or_404(chatId=chat_id)
 
-		await self.helper.get_participant_or_400(chatId=chat_id, userId=user_id)
+		await self.helper.get_participant_or_403(chatId=chat_id, userId=user_id)
 
 		if not chat.is_group:
 			chat = await self.chat_repo.change_private_chat_avatar(chat_id=chat.id, current_user_id=user_id)
@@ -480,18 +480,7 @@ class ChatService:
 	async def mark_chat_as_read(self, chat_id: UUID, current_user_id: UUID) -> None:
 		await self.helper.get_chat_or_404(chatId=chat_id)
 
-		particpant = await self.chat_participant_repo.is_participant(userId=current_user_id, chatId=chat_id)
-
-		if not particpant:
-			logger.warning(
-				"Participant not found in chat",
-				extra={
-					"chat_id": str(chat_id),
-					"user_id": str(current_user_id)
-				}
-			)
-
-			raise NotFoundException("Participant not found in chat")
+		particpant = await self.helper.get_participant_or_403(current_user_id, chat_id)
 		
 		particpant.last_read_at = datetime.now(timezone.utc)
 
@@ -501,18 +490,7 @@ class ChatService:
 	async def get_unread_messages_count(self, chat_id: UUID, current_user_id: UUID) -> int:
 		await self.helper.get_chat_or_404(chatId=chat_id)
 
-		particpant = await self.chat_participant_repo.is_participant(userId=current_user_id, chatId=chat_id)
-		
-		if not particpant:
-			logger.warning(
-				"Participant not found in chat",
-				extra={
-					"chat_id": str(chat_id),
-					"user_id": str(current_user_id)
-				}
-			)
-
-			raise NotFoundException("Participant not found in chat")
+		particpant = await self.helper.get_participant_or_403(current_user_id, chat_id)
 
 		if not particpant.last_read_at:
 			messages_count = await self.message_repo.get_unread_messages_count_in_chat_of_user(

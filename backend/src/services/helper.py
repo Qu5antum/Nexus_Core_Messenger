@@ -51,13 +51,13 @@ class Helper:
 
 		return is_owner
 
-	async def get_participant_or_400(self, userId: UUID, chatId: UUID) -> Optional[ChatParticipant]:
-		is_participant = await self.chat_participant_repo.is_participant(
+	async def get_participant_or_403(self, userId: UUID, chatId: UUID) -> Optional[ChatParticipant]:
+		participant = await self.chat_participant_repo.is_participant(
 			userId=userId,
 			chatId=chatId
 		)
 
-		if not is_participant:
+		if not participant:
 			logger.warning(
 				"User not participant in chat",
 				extra={
@@ -68,7 +68,7 @@ class Helper:
 
 			raise AccessDeniedException("User not participant in chat")
 
-		return is_participant
+		return participant
 
 	async def get_participant_or_404(self, participant_id: UUID) -> Optional[ChatParticipant]:
 		participant = await self.chat_participant_repo.get(participant_id)

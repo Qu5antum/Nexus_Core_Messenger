@@ -75,7 +75,7 @@ class WebsocketService:
                 message = MessageRequest.model_validate(data["payload"])
 
                 await self.message_service.send_message(
-                    chatId=chat_id,
+                    chat_id=chat_id,
                     sender_id=user_id,
                     message_create=message,
                 )

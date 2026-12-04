@@ -112,18 +112,7 @@ class ChatParticipantService:
 
 			raise AccessDeniedException("User can't add yourself to chat")
 
-		is_participant = await self.chat_participant_repo.is_participant(userId=user.id, chatId=chatId)
-
-		if is_participant:
-			logger.warning(
-				"User already participant of the chat",
-				extra={
-					"chat_id": str(chatId),
-					"user_id": str(current_user.id)
-				}
-			)
-			
-			raise BadRequestException("User already in the chat")
+		await self.helper.get_participant_or_403(user.id, chatId)
 
 		try:
 			await self.chat_participant_repo.create(
@@ -232,7 +221,7 @@ class ChatParticipantService:
 			return self._attach_live_online_status(items)
 
 		await self.helper.get_chat_or_404(chatId=chatId)
-		await self.helper.get_participant_or_400(userId=user.id, chatId=chatId)
+		await self.helper.get_participant_or_403(userId=user.id, chatId=chatId)
 
 		participants = await self.chat_participant_repo.get_participants(chatId=chatId)
 
@@ -261,7 +250,7 @@ class ChatParticipantService:
 		try:
 			chat = await self.helper.get_chat_or_404(chatId=chatId)
 
-			is_participant = await self.helper.get_participant_or_400(userId=current_user.id, chatId=chatId)
+			is_participant = await self.helper.get_participant_or_403(userId=current_user.id, chatId=chatId)
 
 			if chat.owner_id == current_user.id:
 				chat_participants = await self.chat_participant_repo.get_participants(chatId=chatId)

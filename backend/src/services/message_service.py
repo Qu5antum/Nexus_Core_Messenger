@@ -38,8 +38,8 @@ class MessageService:
         self.participant_repo = ChatParticipantRepository(session==self.session)
 
     @staticmethod
-    def _get_messages_by_chat_cache_key(chat_id: UUID) -> str:
-        return f"chat:{chat_id}:messages"
+    def _get_messages_by_chat_cache_key(user_id: UUID, chat_id: UUID) -> str:
+        return f"chat:{chat_id}:user:{user_id}:messages"
 
     @staticmethod
     def _get_message_by_id_cache_key(message_id: UUID) -> str:
@@ -61,12 +61,12 @@ class MessageService:
 
         return MessageType.FILE
 
-    async def send_message(self, chatId: UUID, sender_id: UUID, message_create: MessageRequest, file: UploadFile | None = None) -> MessageResponse:
-        await self.helper.get_chat_or_404(chatId=chatId)
+    async def send_message(self, chat_id: UUID, sender_id: UUID, message_create: MessageRequest, file: UploadFile | None = None) -> MessageResponse:
+        await self.helper.get_chat_or_404(chat_id)
 
-        await self.helper.get_participant_or_400(
-            userId=sender_id,
-            chatId=chatId
+        await self.helper.get_participant_or_403(
+            sender_id,
+            chat_id
         )
 
         if not message_create and not file:
@@ -87,7 +87,7 @@ class MessageService:
             new_message = await self.message_repo.create(
                 text=message_create.text if message_create else None,
                 sender_id=sender_id,
-                chat_id=chatId,
+                chat_id=chat_id,
                 message_type=message_type
             )
 
@@ -96,7 +96,7 @@ class MessageService:
 
                 file_key, size = (
                     await self.file_service.save_message_file(
-                        chat_id=chatId,
+                        chat_id=chat_id,
                         attachment_id=attachment_id,
                         file=file,
                         message_type=message_type.value
@@ -121,7 +121,7 @@ class MessageService:
                     "Created message not found after commit",
                     extra={
                         "message_id": str(new_message.id),
-                        "chat_id": str(chatId),
+                        "chat_id": str(chat_id),
                     },
                 )
 
@@ -133,19 +133,27 @@ class MessageService:
             logger.info(
                 "Message published to redis",
                 extra={
-                    "chat_id": str(chatId),
+                    "chat_id": str(chat_id),
                     "message_id": str(new_message.id)
                 }
             )
 
-            await self.redis.delete(self._get_messages_by_chat_cache_key(chatId))
+            chat = await self.chat_repo.get_chat_with_participants(chat_id)
+                    
+            if chat:
+                for participant in chat.chat_participants:
+                    await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
 
-            logger.info(f"Messages in chat removed from redis cache: {chatId}")
+                    logger.info(
+                        "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                        chat_id,
+                        participant.user_id,
+                    )
 
             logger.info(
                 "Message added to database, Message successful response",
                 extra={
-                    "chat_id": str(chatId),
+                    "chat_id": str(chat_id),
                     "sender_id": str(sender_id)
                 }
             )
@@ -159,7 +167,7 @@ class MessageService:
                 f"Message not added, database error: {e}",
                 exc_info=True,
                 extra={
-                    "chat_id": str(chatId),
+                    "chat_id": str(chat_id),
                     "sender_id": str(sender_id)
                 }
             )
@@ -172,7 +180,7 @@ class MessageService:
 
     async def edit_message(self, chat_id: UUID, message_id: UUID, sender_id: UUID, message_update: MessageUpdate) -> MessageResponse:
         await self.helper.get_chat_or_404(chatId=chat_id)
-        await self.helper.get_participant_or_400(userId=sender_id, chatId=chat_id)
+        await self.helper.get_participant_or_403(userId=sender_id, chatId=chat_id)
 
         message = await self.message_repo.get_message_with_chat_id_sender_id(chat_id=chat_id, sender_id=sender_id, message_id=message_id)
 
@@ -200,9 +208,17 @@ class MessageService:
                 data=data
             )
             
-            await self.redis.delete(self._get_messages_by_chat_cache_key(chat_id))
-
-            logger.info(f"Messages in chat removed from redis cache: {chat_id}")
+            chat = await self.chat_repo.get_chat_with_participants(chat_id)
+                    
+            if chat:
+                for participant in chat.chat_participants:
+                    await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
+    
+                    logger.info(
+                        "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                        chat_id,
+                        participant.user_id,
+                    )
 
             await self.redis.delete(self._get_message_by_id_cache_key(message_id))
 
@@ -234,7 +250,7 @@ class MessageService:
 
     async def delete_message(self, chat_id: UUID, message_id: UUID, sender_id: UUID) -> dict[str, str]:
         await self.helper.get_chat_or_404(chatId=chat_id)
-        await self.helper.get_participant_or_400(userId=sender_id, chatId=chat_id)
+        await self.helper.get_participant_or_403(userId=sender_id, chatId=chat_id)
 
         message = await self.message_repo.get_message_with_chat_id_sender_id(
             chat_id=chat_id,
@@ -283,8 +299,17 @@ class MessageService:
                 except Exception as e:
                     logger.warning(f"Failed to delete file from storage, file_key={file_key}: {e}")
 
-        await self.redis.delete(self._get_messages_by_chat_cache_key(chat_id))
-        logger.info(f"Messages in chat removed from redis cache: {chat_id}")
+        chat = await self.chat_repo.get_chat_with_participants(chat_id)
+
+        if chat:
+            for participant in chat.chat_participants:
+                await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
+
+                logger.info(
+                    "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                    chat_id,
+                    participant.user_id,
+                )
 
         await self.redis.delete(self._get_message_by_id_cache_key(message_id))
         logger.info(f"Message removed from redis cache, message_id: {message_id}")
@@ -299,8 +324,8 @@ class MessageService:
 
         return {"detail": "Message deleted"}
 
-    async def get_messages_in_chat(self, chatId: UUID, user: User) -> list[MessageResponse]:
-        cache_key = self._get_messages_by_chat_cache_key(chatId)
+    async def get_messages_in_chat(self, current_user_id: UUID, chat_id: UUID) -> list[MessageResponse]:
+        cache_key = self._get_messages_by_chat_cache_key(current_user_id, chat_id)
 
         cached_data = await self.redis.get(cache_key)
 
@@ -312,15 +337,15 @@ class MessageService:
                 for item in json.loads(cached_data)
             ]
 
-        await self.helper.get_chat_or_404(chatId=chatId)
+        await self.helper.get_chat_or_404(chatId=chat_id)
 
-        await self.helper.get_participant_or_400(userId=user.id, chatId=chatId)
+        await self.helper.get_participant_or_403(current_user_id, chat_id)
 
-        messages = await self.message_repo.get_all_messages_by_chat_id(chatId=chatId)
+        messages = await self.message_repo.get_all_messages_by_chat_id(chat_id, current_user_id)
 
         logger.info(
             "Successfull response messages",
-            extra={"chat_id": str(chatId)}
+            extra={"chat_id": str(chat_id)}
         )
 
         serialized = [
@@ -351,7 +376,7 @@ class MessageService:
 
             message = await self.helper.get_message_or_404(validated_data.id)
 
-            await self.helper.get_participant_or_400(
+            await self.helper.get_participant_or_403(
                 userId=user.id,
                 chatId=validated_data.id
             )
@@ -360,7 +385,7 @@ class MessageService:
 
         message = await self.helper.get_message_or_404(message_id)
 
-        await self.helper.get_participant_or_400(
+        await self.helper.get_participant_or_403(
             userId=user.id,
             chatId=message.chat_id
         )
@@ -386,7 +411,7 @@ class MessageService:
     async def search_messages(self, messageText: str, chatId: UUID, user: User) -> list[MessageResponse]:
         await self.helper.get_chat_or_404(chatId=chatId)
 
-        await self.helper.get_participant_or_400(
+        await self.helper.get_participant_or_403(
             userId=user.id,
             chatId=chatId
         )
@@ -419,12 +444,12 @@ class MessageService:
 
             raise NotFoundException("Message not found")
 
-        is_exists = await self.chat_repo.is_chats_exists_by_multiple_ids(
+        existing_chats = await self.chat_repo.chats_exists_by_multiple_ids(
             chat_ids=unique_chat_ids, 
             user_id=current_user_id
         )   
 
-        if not is_exists:
+        if len(existing_chats) != len(chat_ids):
             logger.warning(
                 "Some chats does not exists",
                 extra={
@@ -479,10 +504,20 @@ class MessageService:
             self.session.add_all(new_messages)
             await self.session.commit()
 
-            for chat_id in unique_chat_ids:
-                await self.redis.delete(self._get_messages_by_chat_cache_key(chat_id))
+            for chat in existing_chats:
+                for participant in chat.chat_participants:
+                    cache_key = self._get_messages_by_chat_cache_key(
+                        chat_id=chat.id,
+                        user_id=participant.user_id,
+                    )
+                    
+                    await self.redis.delete(cache_key)
 
-                logger.info(f"Messages in chat removed from redis cache: {chat_id}")
+                    logger.info(
+                        "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                        chat.id,
+                        participant.user_id,
+                    )
 
             await self.redis.delete(self._get_message_by_id_cache_key(message_id))
 

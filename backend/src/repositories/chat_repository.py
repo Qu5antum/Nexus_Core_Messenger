@@ -1,6 +1,7 @@
 from uuid import UUID
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
+from typing import Optional
 
 from src.database.db import AsyncSession
 from .base_repository import BaseRepository
@@ -18,7 +19,7 @@ class ChatRepository(BaseRepository):
 		super().__init__(session)
 		self.user_repo = UserRepository(session=session)
 
-	async def get_chat_by_owner_id(self, owner_id: UUID, chat_id: UUID):
+	async def get_chat_by_owner_id(self, owner_id: UUID, chat_id: UUID) -> Optional[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.where(
@@ -29,7 +30,7 @@ class ChatRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def get_chat_if_private_title_as_username(self, chatId: UUID, current_user_id: UUID):
+	async def get_chat_if_private_title_as_username(self, chatId: UUID, current_user_id: UUID) -> Optional[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.chat_participants))
@@ -52,7 +53,7 @@ class ChatRepository(BaseRepository):
 
 		return chat
 
-	async def get_chats_by_ids(self, chatIds: list[UUID], current_user_id: UUID):
+	async def get_chats_by_ids(self, chatIds: list[UUID], current_user_id: UUID) -> list[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.chat_participants))
@@ -76,7 +77,7 @@ class ChatRepository(BaseRepository):
 
 		return chats
 
-	async def change_private_chat_avatar(self, chat_id: UUID, current_user_id: UUID):
+	async def change_private_chat_avatar(self, chat_id: UUID, current_user_id: UUID) -> Optional[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.options(selectinload(self.model.chat_participants))
@@ -99,7 +100,7 @@ class ChatRepository(BaseRepository):
 
 		return chat
 
-	async def get_users_common_chat_by_user_ids(self, user_id: UUID, current_user_id: UUID):
+	async def get_users_common_chat_by_user_ids(self, user_id: UUID, current_user_id: UUID) -> list[Chat]:
 		result = await self.session.execute(
 			select(self.model)
 			.join(self.model.chat_participants)
@@ -116,22 +117,23 @@ class ChatRepository(BaseRepository):
 
 		return result.scalars().all()
 
-	async def is_chats_exists_by_multiple_ids(self, chat_ids: list[UUID], user_id: UUID) -> bool:
-		result = await self.session.execute(
-			select(self.model.id)
+	async def chats_exists_by_multiple_ids(self, chat_ids: list[UUID], user_id: UUID) -> list[Chat]:
+		stmt = (
+			select(self.model)
+			.options(
+				selectinload(self.model.chat_participants).selectinload(ChatParticipant.user)
+			)
 			.join(self.model.chat_participants)
 			.where(
 				self.model.id.in_(chat_ids),
-				ChatParticipant.user_id == user_id
+				ChatParticipant.user_id == user_id,
 			)
+			.distinct()
 		)
+		
+		result = await self.session.execute(stmt)
 
-		chats = result.scalars().all()
-
-		if len(chats) != len(chat_ids):
-			return False
-
-		return True
+		return result.scalars().all()
 
 	async def get_chat_ids_by_user_id(self, user_id: UUID) -> list[UUID]:
 		result = await self.session.execute(
@@ -141,3 +143,12 @@ class ChatRepository(BaseRepository):
 		)
 
 		return result.scalars().all()
+
+	async def get_chat_with_participants(self, chat_id: UUID) -> Optional[Chat]:
+		result = await self.session.execute(
+			select(self.model)
+			.options(selectinload(self.model.chat_participants))
+			.where(self.model.id == chat_id)
+		)
+		
+		return result.scalar_one_or_none()

@@ -21,7 +21,7 @@ class MessageAttachmentService:
     async def get_attachments(self, chat_id: UUID, attachment_id: UUID, current_user_id: UUID) -> FileResponse:
         await self.helper.get_chat_or_404(chatId=chat_id)
 
-        await self.helper.get_participant_or_400(userId=current_user_id, chatId=chat_id)
+        await self.helper.get_participant_or_403(userId=current_user_id, chatId=chat_id)
 
         attachment = await self.attachment_repo.get_attachment(attachment_id=attachment_id)
 
