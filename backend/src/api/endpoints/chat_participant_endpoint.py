@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from uuid import UUID
 
 from src.database.db import AsyncSession, get_session
@@ -8,6 +8,7 @@ from src.services.chat_participant_service import ChatParticipantService
 from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.redis.redis_service import RedisService
 from .websocket_endpoint import manager
+from src.redis.rate_limiter import RateLimiter
 
 redis_service = RedisService()
 
@@ -17,11 +18,15 @@ chat_participant_route = APIRouter(
     tags=["Chat_Participant"]
 )
 
+async def limit_chat_participant(request: Request) -> None:
+    limiter: RateLimiter = request.app.state.chat_participant_limiter
+    await limiter.check(request)
+
 async def get_chat_participant_service(session: AsyncSession = Depends(get_session)):
     return ChatParticipantService(sesison=session, redis_service=redis_service, manager=manager)
 
 
-@chat_participant_route.post("/chat/{chat_id}/add_participant", status_code=201)
+@chat_participant_route.post("/chat/{chat_id}/add_participant", dependencies=[Depends(limit_chat_participant)], status_code=201)
 async def add_participant_to_group_chat(
     chat_id: UUID,
     phone_number: str,
@@ -35,7 +40,7 @@ async def add_participant_to_group_chat(
     )
 
 
-@chat_participant_route.delete("/chat/{chat_id}/participant/{participant_id}/remove_participant", status_code=200)
+@chat_participant_route.delete("/chat/{chat_id}/participant/{participant_id}/remove_participant", dependencies=[Depends(limit_chat_participant)], status_code=200)
 async def remove_participant(
     chat_id: UUID,
     participant_id: UUID,

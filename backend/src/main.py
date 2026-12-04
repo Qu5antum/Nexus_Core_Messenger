@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import logging
 from contextlib import asynccontextmanager
+import redis.asyncio as aioredis
 
 from src.middleware.logging_middleware import logging_middleware
 from src.core.logging import setup_logging
@@ -22,6 +23,7 @@ from src.subscriber.chat_subsriber import ChatSubscriber
 from src.repositories.chat_participant_repository import ChatParticipantRepository
 from src.core.config import settings
 from src.exception_handlers.file_exception import FileNotFoundException
+from src.redis.rate_limiter import RateLimiter
 
 setup_logging()
 logger = logging.getLogger("errors")
@@ -29,6 +31,37 @@ logger = logging.getLogger("errors")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     subscriber_session = async_session()
+    redis_client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+
+    app.state.redis = redis_client
+
+    app.state.auth_limiter = RateLimiter(
+        redis=redis_client,
+        max_requests=5,
+        window_seconds=60,
+        prefix="rl:auth",
+    )
+
+    app.state.chat_limiter = RateLimiter(
+        redis=redis_client,
+        max_requests=20,
+        window_seconds=60,
+        prefix="rl:chat"
+    )
+
+    app.state.chat_participant_limiter = RateLimiter(
+        redis=redis_client,
+        max_requests=10,
+        window_seconds=60,
+        prefix="rl:chat_participant"
+    )
+
+    app.state.message_limiter = RateLimiter(
+        redis=redis_client,
+        max_requests=30,
+        window_seconds=60,
+        prefix="rl:message",
+    )
 
     participant_repo = ChatParticipantRepository(
         session=subscriber_session
@@ -62,15 +95,15 @@ async def lifespan(app: FastAPI):
             pass
 
         await subscriber_session.close()
-
         await redis_service.close()
+        await redis_client.aclose()
 
         logger.info("Application shutdown completed")
 
 app = FastAPI(
     lifespan=lifespan,
     title=settings.APP_NAME,
-    debug=settings.debug,
+    debug=settings.DEBUG,
     docs_url="/docs",
 )
 
@@ -112,7 +145,7 @@ async def app_exception_handler(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -135,5 +168,5 @@ app.include_router(websocket_route)
 
 @app.get("/_info", status_code=200)
 async def info():
-    return {"app_name": settings.APP_NAME, "debug": settings.debug} 
+    return {"app_name": settings.APP_NAME, "debug": settings.DEBUG} 
 

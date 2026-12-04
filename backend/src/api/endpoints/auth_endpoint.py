@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Body
+from fastapi import APIRouter, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 
 from src.database.db import AsyncSession, get_session
@@ -6,6 +6,7 @@ from src.services.auth_service import AuthService
 from src.api.schemas.user_schema import UserCreate
 from src.auth.jwt_handler import JWTHandler
 from src.api.schemas.token_schema import RefreshTokenRequest
+from src.redis.rate_limiter import RateLimiter
 
 jwt_handler = JWTHandler()
 
@@ -14,12 +15,15 @@ auth_route = APIRouter(
     tags=["Auth"]
 )
 
+async def limit_auth(request: Request) -> None:
+    limiter: RateLimiter = request.app.state.auth_limiter
+    await limiter.check(request)
 
 async def get_auth_service(session: AsyncSession = Depends(get_session)):
     return AuthService(session=session, jwt_handler=jwt_handler)
 
 
-@auth_route.post("/register", status_code=201)
+@auth_route.post("/register", dependencies=[Depends(limit_auth)], status_code=201)
 async def register(
     user: UserCreate = Body(),
     auth_service: AuthService = Depends(get_auth_service),
@@ -27,7 +31,7 @@ async def register(
     return await auth_service.add_new_user(user=user)
 
 
-@auth_route.post("/login", status_code=201)
+@auth_route.post("/login", dependencies=[Depends(limit_auth)], status_code=201)
 async def login(
     user: OAuth2PasswordRequestForm = Depends(),
     auth_service: AuthService = Depends(get_auth_service)
@@ -35,7 +39,7 @@ async def login(
     return await auth_service.auth_user(credents=user)
     
 
-@auth_route.post("/refresh", status_code=201)
+@auth_route.post("/refresh", dependencies=[Depends(limit_auth)], status_code=201)
 async def refresh(
     body: RefreshTokenRequest,
     auth_service: AuthService = Depends(get_auth_service)
