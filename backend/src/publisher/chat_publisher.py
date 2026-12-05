@@ -65,6 +65,23 @@ class ChatPublisher:
             },
         )
 
+    async def publish_chat_read(
+        self,
+        chat_id: UUID,
+        user_id: UUID,
+        last_read_at: Any,
+    ) -> int:
+        timestamp = last_read_at.isoformat() if hasattr(last_read_at, "isoformat") else str(last_read_at)
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "chat.read",
+                "chat_id": str(chat_id),
+                "user_id": str(user_id),
+                "last_read_at": timestamp,
+            },
+        )
+
     async def publish_message(self, message: MessageResponse) -> int:
         """Backward-compatible alias; new code should call publish_message_created."""
         return await self.publish_message_created(message)

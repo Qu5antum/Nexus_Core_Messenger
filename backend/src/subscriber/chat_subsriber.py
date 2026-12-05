@@ -94,6 +94,7 @@ class ChatSubscriber:
                 "message_created",
                 "message_updated",
                 "message_deleted",
+                "chat.read",
             }:
                 await self.broadcast_chat_event(payload, redis_message.get("channel"))
 

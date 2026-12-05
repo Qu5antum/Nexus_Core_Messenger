@@ -60,6 +60,7 @@ export type WebSocketPayload = {
     chat_id?: string
     message_id?: string
     last_seen_at?: string | null
+    last_read_at?: string | null
     data?: Message
 }
 

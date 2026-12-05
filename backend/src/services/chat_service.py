@@ -21,6 +21,7 @@ from src.exception_handlers.file_exception import FileNotFoundException
 from .helper import Helper
 from .file_service import FileService
 from src.redis.redis_service import RedisService
+from src.publisher.chat_publisher import ChatPublisher
 
 logger = logging.getLogger("chat")
 
@@ -35,6 +36,7 @@ class ChatService:
 		self.helper = Helper(session=self.session)
 		self.file_service = FileService()
 		self.redis = redis_service
+		self.chat_publisher = ChatPublisher(redis=self.redis)
 
 	@staticmethod
 	def _get_user_chats_cache_key(user_id: UUID) -> str:
@@ -107,7 +109,7 @@ class ChatService:
 						"current_user": current_user_id
 					}
 				)
-	
+
 			return new_private_chat
 
 		except (SQLAlchemyError, IntegrityError) as e:
@@ -167,7 +169,7 @@ class ChatService:
 				"New group chat created",
 				extra={"user_id": str(current_user_id)}
 			)
-	
+
 			return new_group_chat
 
 		except (SQLAlchemyError, IntegrityError) as e:
@@ -228,7 +230,7 @@ class ChatService:
 				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
 				logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
-			
+
 			logger.info(
 				"Chat successfully updated",
 				extra={
@@ -236,12 +238,12 @@ class ChatService:
 					"user_id": str(current_user_id)
 				}
 			)
-	
+
 			return update_chat
 
 		except (SQLAlchemyError, IntegrityError) as e:
 			await self.session.rollback()
-			
+
 			logger.error(
 				f"Database error, chat not updated {e}",
 				exc_info=True,
@@ -263,7 +265,7 @@ class ChatService:
 			)
 
 			raise BadRequestException("Chat is private you can't delete it")
-		
+
 		await self.helper.get_owner_or_403(current_user_id, chat_id)
 
 		if chat.chat_avatar_url:
@@ -271,7 +273,7 @@ class ChatService:
 
 		try:
 			await self.chat_repo.delete(chat)
-						
+
 			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chat_id)
 
 			for user_id in user_ids:
@@ -280,17 +282,17 @@ class ChatService:
 				await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
 				logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
-			
+
 			logger.info(
 				"Chat successfully deleted",
 				extra={"chat_id": str(chat_id)}
 			)
 
 			return {"detail": "Chat successfully deleted"}
-		
+
 		except (SQLAlchemyError, IntegrityError) as e:
 			await self.session.rollback()
-			
+
 			logger.error(
 				f"Database error, chat not deleted: {e}",
 				exc_info=True,
@@ -307,7 +309,7 @@ class ChatService:
 
 		try:
 			await self.chat_repo.delete(chat)
-			
+
 			user_ids = await self.chat_participant_repo.get_user_ids_by_chat_id(chat_id)
 
 			for user_id in user_ids:
@@ -326,7 +328,7 @@ class ChatService:
 
 		except (SQLAlchemyError, IntegrityError) as e:
 			await self.session.rollback()
-			
+
 			logger.error(
 				f"Database error, chat not deleted: {e}",
 				exc_info=True,
@@ -342,10 +344,10 @@ class ChatService:
 		cache_key = self._get_user_chat_by_id_cach_key(chat_id, current_user_id)
 
 		cached_data = await self.redis.get(cache_key)
-		
+
 		if cached_data:
 			logger.info("Chat fetched from redis cache")
-			
+
 			return ChatResponse.model_validate(json.loads(cached_data))
 
 		chat = await self.chat_repo.get_chat_if_private_title_as_username(
@@ -380,7 +382,7 @@ class ChatService:
 				ChatResponse.model_validate(item)
 				for item in json.loads(cached_data)
 			]
-		
+
 		chat_participants = await self.chat_participant_repo.get_user_participant_in_chats(current_user_id)
 
 		chat_ids = [
@@ -456,7 +458,7 @@ class ChatService:
 				CommonChatResponse.model_validate(item)
 				for item in json.loads(cached_data)
 			]
-		
+
 		chats = await self.chat_repo.get_users_common_chat_by_user_ids(user_id=user_id, current_user_id=current_user_id)
 
 		serialized = [
@@ -481,11 +483,19 @@ class ChatService:
 		await self.helper.get_chat_or_404(chat_id)
 
 		particpant = await self.helper.get_participant_or_403(current_user_id, chat_id)
-		
+
 		particpant.last_read_at = datetime.now(timezone.utc)
 
 		await self.session.commit()
 		await self.session.refresh(particpant)
+
+		logger.info("")
+
+		await self.chat_publisher.publish_chat_read(
+			chat_id=chat_id,
+			user_id=current_user_id,
+			last_read_at=particpant.last_read_at,
+		)
 
 	async def get_unread_messages_count(self, chat_id: UUID, current_user_id: UUID) -> int:
 		await self.helper.get_chat_or_404(chat_id)
@@ -501,8 +511,8 @@ class ChatService:
 			return messages_count
 
 		messages_count = await self.message_repo.get_unread_messages_count_in_chat_of_user(
-			chat_id=chat_id, 
-			sender_id=current_user_id, 
+			chat_id=chat_id,
+			sender_id=current_user_id,
 			last_read_at=particpant.last_read_at
 		)
 

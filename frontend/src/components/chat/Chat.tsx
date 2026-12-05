@@ -32,6 +32,7 @@ export default function Chat() {
 
     const { chatId = '' } = useParams()
     const navigate = useNavigate()
+    const currentUserId = localStorage.getItem('user_id') || ''
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const [newParticipantPhone, setNewParticipantPhone] = useState('')
 
@@ -63,13 +64,13 @@ export default function Chat() {
 
     useChatWebSocket({
         chatId,
+        currentUserId,
         setMessages: chatData.setMessages,
         setOnlineUsers: chatData.setOnlineUsers,
         setParticipants: chatData.setParticipants,
         scrollToBottom: () => scrollToBottom(),
     })
 
-    const currentUserId = localStorage.getItem('user_id') || ''
     const currentUsername = localStorage.getItem('username') || ''
     const isGroupChat = chatData.chat?.is_group === true
     const isOwner =

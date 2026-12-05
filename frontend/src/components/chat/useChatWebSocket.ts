@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { buildWsUrl } from '../../api/client'
+import { markChatAsRead } from '../../api/chats'
 import type {
     Message,
     Participant,
@@ -9,6 +10,7 @@ import { getParticipantUserId } from './chat.utils'
 
 type UseChatWebSocketOptions = {
     chatId: string
+    currentUserId: string
     token?: string | null
     setMessages: React.Dispatch<React.SetStateAction<Message[]>>
     setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
@@ -21,6 +23,7 @@ const normalizeId = (value: unknown): string =>
 
 export function useChatWebSocket({
     chatId,
+    currentUserId,
     token,
     setMessages,
     setOnlineUsers,
@@ -30,6 +33,7 @@ export function useChatWebSocket({
     const wsRef = useRef<WebSocket | null>(null)
     const chatIdRef = useRef(chatId)
     const scrollToBottomRef = useRef(scrollToBottom)
+    const readTimerRef = useRef<number | null>(null)
 
     useEffect(() => {
         chatIdRef.current = chatId
@@ -48,6 +52,34 @@ export function useChatWebSocket({
         let isCleanedUp = false
         const ws = new WebSocket(buildWsUrl(activeToken))
         wsRef.current = ws
+
+        const scheduleMarkChatRead = () => {
+            if (readTimerRef.current !== null) {
+                window.clearTimeout(readTimerRef.current)
+            }
+
+            readTimerRef.current = window.setTimeout(() => {
+                readTimerRef.current = null
+                const activeChatId = chatIdRef.current
+                if (
+                    document.visibilityState !== 'visible' ||
+                    !activeChatId
+                ) {
+                    return
+                }
+
+                void markChatAsRead(activeChatId).catch(cause => {
+                    console.error('Failed to mark active chat as read:', cause)
+                })
+            }, 100)
+        }
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                scheduleMarkChatRead()
+            }
+        }
+        document.addEventListener('visibilitychange', handleVisibilityChange)
 
         const applyOnlineStatus = (
             rawUserId: unknown,
@@ -125,6 +157,25 @@ export function useChatWebSocket({
                 }
 
                 if (
+                    payload.type === 'chat.read' &&
+                    normalizeId(payload.chat_id) === normalizeId(chatIdRef.current)
+                ) {
+                    const readerId = normalizeId(payload.user_id)
+                    if (!readerId || !payload.last_read_at) {
+                        return
+                    }
+
+                    setParticipants(previous =>
+                        previous.map(participant =>
+                            normalizeId(getParticipantUserId(participant)) === readerId
+                                ? { ...participant, last_read_at: payload.last_read_at }
+                                : participant
+                        )
+                    )
+                    return
+                }
+
+                if (
                     !['message_created', 'message_updated', 'message_deleted'].includes(
                         payload.type ?? ''
                     ) ||
@@ -147,6 +198,13 @@ export function useChatWebSocket({
                 const incomingMessage = payload.data
                 if (!incomingMessage?.id) {
                     return
+                }
+
+                if (
+                    normalizeId(incomingMessage.sender_id) !==
+                    normalizeId(currentUserId)
+                ) {
+                    scheduleMarkChatRead()
                 }
 
                 if (payload.type === 'message_updated') {
@@ -199,6 +257,11 @@ export function useChatWebSocket({
 
         return () => {
             isCleanedUp = true
+            document.removeEventListener('visibilitychange', handleVisibilityChange)
+            if (readTimerRef.current !== null) {
+                window.clearTimeout(readTimerRef.current)
+                readTimerRef.current = null
+            }
             if (
                 ws.readyState === WebSocket.OPEN ||
                 ws.readyState === WebSocket.CONNECTING
@@ -209,7 +272,7 @@ export function useChatWebSocket({
                 wsRef.current = null
             }
         }
-    }, [token, setMessages, setOnlineUsers, setParticipants])
+    }, [token, currentUserId, setMessages, setOnlineUsers, setParticipants])
 
     return wsRef
 }
