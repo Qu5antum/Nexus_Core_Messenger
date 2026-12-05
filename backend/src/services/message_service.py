@@ -35,7 +35,7 @@ class MessageService:
         self.file_service = FileService()
         self.attachment_service = MessageAttachmentService(session=self.session)
         self.chat_repo = ChatRepository(session=self.session)
-        self.participant_repo = ChatParticipantRepository(session==self.session)
+        self.participant_repo = ChatParticipantRepository(session=self.session)
 
     @staticmethod
     def _get_messages_by_chat_cache_key(user_id: UUID, chat_id: UUID) -> str:
@@ -128,7 +128,7 @@ class MessageService:
                 raise NotFoundException("Created message not found")
 
             message_response = MessageResponse.model_validate(message)
-            await self.chat_pub.publish_message(message=message_response)
+            await self.chat_pub.publish_message_created(message=message_response)
 
             logger.info(
                 "Message published to redis",
@@ -201,9 +201,25 @@ class MessageService:
             if data:
                 message.edited_at = datetime.now(timezone.utc)
 
-            updated_message = await self.message_repo.update(
+            await self.message_repo.update(
                 message,
                 data
+            )
+
+            updated_message = await self.message_repo.get_message_with_sender(message_id)
+            
+            if not updated_message:
+                raise NotFoundException("Updated message not found")
+
+            message_response = MessageResponse.model_validate(updated_message)
+            await self.chat_pub.publish_message_updated(message=message_response)
+
+            logger.info(
+                "Message published to redis",
+                extra={
+                    "chat_id": str(chat_id),
+                    "message_id": str(updated_message.id)
+                }
             )
             
             chat = await self.chat_repo.get_chat_with_participants(chat_id)
@@ -230,7 +246,7 @@ class MessageService:
                 }
             )
     
-            return updated_message
+            return message_response
 
         except (SQLAlchemyError, IntegrityError) as e:
             await self.session.rollback()
@@ -273,6 +289,19 @@ class MessageService:
 
         try:
             await self.message_repo.delete(message)
+
+            await self.chat_pub.publish_message_deleted(
+                chat_id=chat_id,
+                message_id=message_id,
+            )
+
+            logger.info(
+                "Message published to redis",
+                extra={
+                    "chat_id": str(chat_id),
+                    "message_id": str(message.id)
+                }
+            )
 
         except (SQLAlchemyError, IntegrityError) as e:
             await self.session.rollback()

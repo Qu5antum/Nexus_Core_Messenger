@@ -79,7 +79,6 @@ export function useChatWebSocket({
                     }
 
                     const existingUser = participant.user ?? { id: userId }
-
                     return {
                         ...participant,
                         user: {
@@ -126,29 +125,63 @@ export function useChatWebSocket({
                 }
 
                 if (
-                    payload.type === 'message_created' &&
-                    normalizeId(payload.chat_id) === normalizeId(chatIdRef.current)
+                    !['message_created', 'message_updated', 'message_deleted'].includes(
+                        payload.type ?? ''
+                    ) ||
+                    normalizeId(payload.chat_id) !== normalizeId(chatIdRef.current)
                 ) {
-                    const newMessage = payload.data
-                    if (!newMessage?.id) {
+                    return
+                }
+
+                if (payload.type === 'message_deleted') {
+                    const deletedId = normalizeId(payload.message_id)
+                    if (!deletedId) {
                         return
                     }
+                    setMessages(previous =>
+                        previous.filter(message => normalizeId(message.id) !== deletedId)
+                    )
+                    return
+                }
 
+                const incomingMessage = payload.data
+                if (!incomingMessage?.id) {
+                    return
+                }
+
+                if (payload.type === 'message_updated') {
                     setMessages(previous => {
-                        if (
-                            previous.some(
-                                message => message.id === newMessage.id
-                            )
-                        ) {
+                        const targetId = normalizeId(incomingMessage.id)
+                        const exists = previous.some(
+                            message => normalizeId(message.id) === targetId
+                        )
+                        if (!exists) {
                             return previous
                         }
-                        return [...previous, newMessage]
+                        return previous.map(message =>
+                            normalizeId(message.id) === targetId
+                                ? incomingMessage
+                                : message
+                        )
                     })
-
-                    window.setTimeout(() => {
-                        scrollToBottomRef.current()
-                    }, 50)
+                    return
                 }
+
+                setMessages(previous => {
+                    if (
+                        previous.some(
+                            message =>
+                                normalizeId(message.id) === normalizeId(incomingMessage.id)
+                        )
+                    ) {
+                        return previous
+                    }
+                    return [...previous, incomingMessage]
+                })
+
+                window.setTimeout(() => {
+                    scrollToBottomRef.current()
+                }, 50)
             } catch (cause) {
                 console.error('WS message parse error:', cause)
             }
