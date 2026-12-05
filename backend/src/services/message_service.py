@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import json
 
 from src.database.db import AsyncSession
-from src.database.models import User, MessageType, Message, MessageAttachment
+from src.database.models import MessageType, Message, MessageAttachment
 from src.repositories.message_repository import MessageRepository
 from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate
 from src.exception_handlers.db_exception import DatabaseException

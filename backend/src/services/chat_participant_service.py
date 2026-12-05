@@ -137,10 +137,10 @@ class ChatParticipantService:
 
 			logger.info(f"Participant removed from redis cache, chat_id: {chat_id}")
 
-			# fix this part, delete cache for all user participants in chat
-			#await self.redis.delete(self._get_user_chats_cache_key(user_id))
-			#await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
-			#logger.info(f"User chats removed from redis cache, user_id: {user.id}")
+			await self.redis.delete(self._get_user_chats_cache_key(user.id))
+			await self.redis.delete(self._get_common_chats_of_user_cache_key(user.id))
+
+			logger.info(f"User chats removed from redis cache, user_id: {user.id}")
 
 			logger.info(
 				"New participant added to the chat",
@@ -181,14 +181,14 @@ class ChatParticipantService:
 		try:
 			await self.chat_participant_repo.delete(participant)
 
-			await self.redis.delete(self._get_participants_chat_id_cache_key(chat.id))
-
+			await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+			
 			logger.info(f"Participant removed from redis cache, chat_id: {chat_id}")
 
-			# fix this part, delete cache for all user participants in chat
-			#await self.redis.delete(self._get_user_chats_cache_key(user_id))
-			#await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
-			#logger.info(f"User chats removed from redis cache, user_id: {user_id}")
+			await self.redis.delete(self._get_user_chats_cache_key(participant.user_id))
+			await self.redis.delete(self._get_common_chats_of_user_cache_key(participant.user_id))
+
+			logger.info(f"User chats removed from redis cache, user_id: {participant.user_id}")
 			
 			logger.info(
 				"User successfully removed from the chat",
@@ -280,7 +280,6 @@ class ChatParticipantService:
 
 					await self.chat_repo.delete(chat)
 
-					# fix this part, delete cache for all user participants in chat
 					await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
 
 					logger.info(f"Participant removed from redis cache, chat_id: {chat_id}")
