@@ -13,7 +13,6 @@ logger = logging.getLogger("subscriber")
 
 
 class ChatSubscriber:
-
     def __init__(
         self,
         redis: RedisService,
@@ -27,91 +26,118 @@ class ChatSubscriber:
         self.running = False
 
     async def start(self) -> None:
-        """
-        Start listening Redis Pub/Sub.
-        """
+        """Subscribe to chat channels and continuously forward events."""
+        if self.running:
+            logger.warning("ChatSubscriber.start called while already running")
+            return
+
         self.pubsub = await self.redis.pubsub()
-
         await self.pubsub.psubscribe("chat:*")
-
         self.running = True
+        logger.info("ChatSubscriber started; subscribed to chat:*")
 
-        logger.info("ChatSubscriber started")
+        try:
+            await self.listen()
 
-        await self.listen()
+        finally:
+            self.running = False
+
+            if self.pubsub is not None:
+                await self.pubsub.aclose()
+                self.pubsub = None
 
     async def stop(self) -> None:
-        """
-        Stop subscriber.
-        """
+        """Stop the listening loop and close the Redis PubSub connection."""
         self.running = False
 
-        if self.pubsub:
-            await self.pubsub.close()
+        if self.pubsub is not None:
+            await self.pubsub.aclose()
+            self.pubsub = None
 
         logger.info("ChatSubscriber stopped")
 
     async def listen(self) -> None:
-        """
-        Infinite listening loop.
-        """
-        while self.running:
+        """Read Redis Pub/Sub messages until stopped."""
+        while self.running and self.pubsub is not None:
             try:
-                message = await self.pubsub.get_message(
+                redis_message = await self.pubsub.get_message(
                     ignore_subscribe_messages=True,
                     timeout=1.0,
                 )
 
-                if message is None:
+                if redis_message is None:
                     await asyncio.sleep(0.05)
                     continue
 
-                await self.handle_message(message)
+                await self.handle_message(redis_message)
+
+            except asyncio.CancelledError:
+                raise
 
             except Exception:
-                logger.exception("Error while listening redis")
-
+                logger.exception("Error while listening to Redis")
                 await asyncio.sleep(1)
 
     async def handle_message(self, redis_message: dict) -> None:
-        """
-        Handle redis event.
-        """
+        """Decode a Redis payload and deliver supported chat events."""
         try:
-            payload = json.loads(redis_message["data"])
+            raw_data = redis_message.get("data")
 
-            event_type = payload["type"]
+            if isinstance(raw_data, bytes):
+                raw_data = raw_data.decode("utf-8")
 
-            if event_type == "message_created":
-                await self.handle_new_message(payload)
+            payload = json.loads(raw_data)
 
-            elif event_type == "message_updated":
-                pass
-            elif event_type == "message_deleted":
-                pass
+            event_type = payload.get("type")
+
+            if event_type in {
+                "message_created",
+                "message_updated",
+                "message_deleted",
+            }:
+                await self.broadcast_chat_event(payload, redis_message.get("channel"))
 
             elif event_type == "typing":
-                pass
-
+                # Typing events are not currently forwarded by this subscriber.
+                return
+            
             else:
-                logger.warning(
-                    "Unknown event type",
-                    extra={"type": event_type},
-                )
+                logger.warning("Unknown chat event type: %s", event_type)
+
+        except (TypeError, ValueError, KeyError):
+            logger.exception("Unable to decode Redis chat event")
 
         except Exception:
-            logger.exception("Unable to process redis message")
+            logger.exception("Unable to process Redis chat event")
 
-    async def handle_new_message(self, payload: dict) -> None:
-        """
-        Broadcast new message to every participant.
-        """
-        chat_id = UUID(payload["chat_id"])
+    async def broadcast_chat_event(self, payload: dict, channel: str | bytes | None = None) -> None:
+        """Send a chat event to every participant in its chat."""
+        chat_id_value = payload.get("chat_id")
 
+        if not chat_id_value:
+            # Older payloads may encode the chat id only in the channel name.
+            redis_channel = channel.decode("utf-8") if isinstance(channel, bytes) else channel
+
+            if isinstance(redis_channel, str) and redis_channel.startswith("chat:"):
+                chat_id_value = redis_channel.removeprefix("chat:")
+
+        if not chat_id_value:
+            logger.warning("Chat event has no chat_id: %s", payload.get("type"))
+            return
+
+        chat_id = UUID(str(chat_id_value))
         participants = await self.participant_repo.get_participants(chat_id)
+        user_ids = [participant.user_id for participant in participants]
 
-        for participant in participants:
-            await self.manager.send_to_user(
-                participant.user_id,
-                payload,
-            )
+        await self.manager.send_to_users(user_ids, payload)
+        
+        logger.info(
+            "Chat event delivered to participants",
+            extra={
+                "chat_id": str(chat_id),
+                "event_type": payload.get("type"),
+                "recipient_count": len(user_ids),
+                "message_id": payload.get("message_id")
+                or (payload.get("data") or {}).get("id"),
+            },
+        )
