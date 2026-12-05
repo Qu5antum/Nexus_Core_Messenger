@@ -60,7 +60,7 @@ export const deleteMessage = (
 
 export const searchMessages = (chatId: string, messageText: string) =>
     api.get(`/api/chat/${chatId}/message/search_message`, {
-            params: { messageText },
+            params: { message_text: messageText },
         }).then((r) => r.data)
 
 export const forwardMessage = (

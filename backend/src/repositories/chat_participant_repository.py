@@ -1,5 +1,5 @@
 from uuid import UUID
-from sqlalchemy import select, func
+from sqlalchemy import select, func, exists
 from sqlalchemy.orm import selectinload
 from typing import Optional
 
@@ -78,3 +78,13 @@ class ChatParticipantRepository(BaseRepository):
 		)
 
 		return list(result.scalars().all())
+
+	async def check_is_participant_in_chat(self, user_id: UUID, chat_id: UUID) -> Optional[bool]:
+		stmt = select(
+			exists().where(
+				self.model.user_id == user_id,
+				self.model.chat_id == chat_id
+			)
+		)
+
+		return await self.session.scalar(stmt)

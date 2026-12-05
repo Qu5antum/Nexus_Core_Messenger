@@ -114,7 +114,7 @@ class MessageService:
 
             await self.session.commit()
             
-            message = await self.message_repo.get_message_with_sender(messageId=new_message.id)
+            message = await self.message_repo.get_message_with_sender(new_message.id)
 
             if not message:
                 logger.error(
@@ -190,18 +190,16 @@ class MessageService:
                 extra={
                     "message_id": str(message_id),
                     "chat_id": str(chat_id),
-                    "message_id": str(message_id)
                 }
             )
 
-            return NotFoundException("Message not found")
+            raise NotFoundException("Message not found")
 
         try:
             data = message_update.model_dump(exclude_unset=True)
 
-            message.edited_at = datetime.now(
-                timezone.utc
-            )
+            if data:
+                message.edited_at = datetime.now(timezone.utc)
 
             updated_message = await self.message_repo.update(
                 message,
@@ -267,6 +265,7 @@ class MessageService:
                     "sender_id": str(sender_id),
                 },
             )
+
             raise NotFoundException("Message not found")
 
         attachments = await self.attachment_repo.get_attachments_by_message_id(message_id=message_id)

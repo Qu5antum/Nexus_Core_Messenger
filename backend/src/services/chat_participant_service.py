@@ -112,7 +112,18 @@ class ChatParticipantService:
 
 			raise AccessDeniedException("User can't add yourself to chat")
 
-		await self.helper.get_participant_or_403(user.id, chat_id)
+		is_participant = await self.chat_participant_repo.check_is_participant_in_chat(user.id, chat_id)
+
+		if is_participant:
+			logger.warning(
+				"User already participant of the chat",
+				extra={
+					"chat_id": str(chat_id),
+					"user_id": str(user.id)
+				}
+			)
+			
+			raise BadRequestException("User already in the chat, user id: %s", user.id)
 
 		try:
 			await self.chat_participant_repo.create(

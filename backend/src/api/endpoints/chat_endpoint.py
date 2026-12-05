@@ -66,7 +66,7 @@ async def update_chat(
 		owner_id=owner_id
 	)
 
-	return await chat_service.update_chat(chat_id, chat_update, file)
+	return await chat_service.update_chat(chat_id, chat_update, user.id, file)
 
 
 @chat_route.get("/chat/{chat_id}/avatar", status_code=200)
@@ -92,7 +92,7 @@ async def get_chats(
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
 	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chat_service.get_user_chats(user=user)
+	return await chat_service.get_user_chats(user.id)
 
 
 @chat_route.get("/chat/{chat_id}", response_model=ChatResponse, status_code=200)
@@ -101,7 +101,7 @@ async def get_chat(
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
 	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chat_service.get_chat_by_id(chatId=chat_id, user=user)
+	return await chat_service.get_chat_by_id(chat_id, user.id)
 
 
 @chat_route.get("/user/{user_id}/chat/all", response_model=list[CommonChatResponse], status_code=200)

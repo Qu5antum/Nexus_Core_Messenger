@@ -350,7 +350,7 @@ class ChatService:
 
 		chat = await self.chat_repo.get_chat_if_private_title_as_username(
 			chat_id,
-
+			current_user_id
 		)
 
 		response = ChatResponse.model_validate(chat)
