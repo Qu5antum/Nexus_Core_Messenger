@@ -75,9 +75,15 @@ class MessageRepository(BaseRepository):
     async def get_unread_messages_count_in_chat_of_user(self, chat_id: UUID, sender_id: UUID, last_read_at: datetime | None = None) -> int:
         query = (
             select(func.count(self.model.id))
+            .join(
+                ChatParticipant,
+                (ChatParticipant.chat_id == self.model.chat_id)
+                & (ChatParticipant.user_id == sender_id),
+            )
             .where(
                 self.model.chat_id == chat_id,
-                self.model.sender_id != sender_id
+                self.model.sender_id != sender_id,
+                self.model.sent_at >= ChatParticipant.joined_at,
             )
         )
 

@@ -1,29 +1,25 @@
 import logging
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from fastapi import WebSocket
 from uuid import UUID
+from typing import Callable
 
-from src.database.db import AsyncSession
 from src.websocket.connectoin_manager import ConnectionManager
 from src.services.message_service import MessageService
 from src.api.schemas.message_schema import MessageRequest
-from src.repositories.user_repository import UserRepository
-from src.repositories.chat_participant_repository import ChatParticipantRepository
-from src.repositories.chat_repository import ChatRepository
 from .helper import WebsocketHelper
 from src.redis.redis_service import RedisService
+from src.transactions.unit_of_work import UnitOfWork
 
 logger = logging.getLogger("websocket_service")
 
 
 class WebsocketService:
-    def __init__(self, session: AsyncSession, manager: ConnectionManager, message_service: MessageService, redis: RedisService):
-        self.session = session
+    def __init__(self, uow_factory: Callable[[], UnitOfWork], manager: ConnectionManager, message_service: MessageService, redis: RedisService):
+        self.uow_factory = uow_factory
         self.manager = manager
         self.message_service = message_service
-        self.user_repo = UserRepository(self.session)
-        self.chat_repo = ChatRepository(self.session)
-        self.chat_participant_repo = ChatParticipantRepository(self.session)
-        self.helper = WebsocketHelper(session=self.session)
+        self.helper = WebsocketHelper(self.uow_factory)
         self.redis = redis
 
     @staticmethod
@@ -50,15 +46,34 @@ class WebsocketService:
         if not became_offline:
             return
 
-        chat_ids = await self.chat_repo.get_chat_ids_by_user_id(user_id)
+        chat_ids: list[UUID] = []
+
+        try:
+            async with self.uow_factory() as uow:
+                chat_ids = await uow.chats.get_chat_ids_by_user_id(user_id)
+                await uow.users.update_user_last_seen(user_id=user_id)
+
+        except (SQLAlchemyError, IntegrityError) as e:
+            logger.error(
+                f"Database error on user disconnect: {e}",
+                exc_info=True,
+                extra={"user_id": str(user_id)},
+            )
+            return
 
         for chat_id in chat_ids:
             await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+            logger.info("Chat participants removing from redis cache by chat id: %s", chat_id)
 
-            logger.info(f"Chat participants removing from redis cache by chat id: {chat_id}")
-            
-        await self.user_repo.update_user_last_seen(user_id=user_id)
-        await self.notify_user_offline(user_id=user_id)
+        try:
+            await self.notify_user_offline(user_id=user_id)
+
+        except Exception as e:
+            logger.error(
+                f"Failed to notify user offline: {e}",
+                exc_info=True,
+                extra={"user_id": str(user_id)},
+            )
 
     async def handle_event(self, websocket: WebSocket, user_id: UUID, data: dict) -> None:
         match data["type"]:

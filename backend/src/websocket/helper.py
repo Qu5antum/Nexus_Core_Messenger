@@ -1,35 +1,33 @@
 from uuid import UUID
+from typing import Callable
 
-from src.database.db import AsyncSession
-from src.repositories.chat_repository import ChatRepository
-from src.repositories.chat_participant_repository import ChatParticipantRepository
+from src.transactions.unit_of_work import UnitOfWork
 
 
 class WebsocketHelper:
-    def __init__(self, session: AsyncSession):
-        self.session = session
-        self.chat_repo = ChatRepository(self.session)
-        self.chat_participant_repo = ChatParticipantRepository(self.session)
+    def __init__(self, uow_factory: Callable[[], UnitOfWork]):
+        self.uow_factory = uow_factory
 
     async def get_related_user_ids(self, user_id: UUID) -> set[UUID]:
-        chat_participants = await self.chat_participant_repo.get_user_participant_in_chats(user_id)
-                        
-        chat_ids = [
-            participant.chat_id
-            for participant in chat_participants
-        ]
+        async with self.uow_factory() as uow:
+            chat_participants = await uow.chat_participants.get_user_participant_in_chats(user_id)
+                            
+            chat_ids = [
+                participant.chat_id
+                for participant in chat_participants
+            ]
 
-        chats = await self.chat_repo.get_chats_by_ids(chat_ids, user_id)
+            chats = await uow.chats.get_chats_by_ids(chat_ids, user_id)
 
-        user_ids: set[UUID] = set()
+            user_ids: set[UUID] = set()
 
-        for chat in chats:
-            participants = await self.chat_participant_repo.get_participants(
-                chat.id
-            )
+            for chat in chats:
+                participants = await uow.chat_participants.get_participants(
+                    chat.id
+                )
 
-            for participant in participants:
-                if str(participant.user_id) != str(user_id):
-                    user_ids.add(participant.user_id)
+                for participant in participants:
+                    if str(participant.user_id) != str(user_id):
+                        user_ids.add(participant.user_id)
 
         return user_ids

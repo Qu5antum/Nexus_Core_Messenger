@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from uuid import UUID
+from typing import Callable
 
-from src.database.db import AsyncSession, get_session
 from src.database.models import User, UserRole
 from src.api.dependencies.require_role_dependency import require_roles
 from src.services.chat_participant_service import ChatParticipantService
@@ -9,9 +9,9 @@ from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.redis.redis_service import RedisService
 from .websocket_endpoint import manager
 from src.redis.rate_limiter import RateLimiter
-
-redis_service = RedisService()
-
+from src.transactions.unit_of_work import UnitOfWork
+from src.api.dependencies.uow import get_uow_factory
+from src.api.dependencies.redis import get_redis_service
 
 chat_participant_route = APIRouter(
     prefix="/api",
@@ -22,8 +22,11 @@ async def limit_chat_participant(request: Request) -> None:
     limiter: RateLimiter = request.app.state.chat_participant_limiter
     await limiter.check(request)
 
-async def get_chat_participant_service(session: AsyncSession = Depends(get_session)):
-    return ChatParticipantService(sesison=session, redis_service=redis_service, manager=manager)
+async def get_chat_participant_service(
+    uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory),
+    redis_service: RedisService = Depends(get_redis_service)
+):
+    return ChatParticipantService(uow_factory=uow_factory, redis_service=redis_service, manager=manager)
 
 
 @chat_participant_route.post("/chat/{chat_id}/add_participant", dependencies=[Depends(limit_chat_participant)], status_code=201)

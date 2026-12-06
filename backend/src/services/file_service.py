@@ -1,5 +1,5 @@
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 from fastapi import UploadFile
 import logging
 
@@ -81,9 +81,7 @@ class FileService:
             exist_ok=True
         )
 
-        filename = (
-            f"{user_id}{extension}"
-        )
+        filename = f"{user_id}_{uuid4().hex}{extension}"
 
         file_path = directory / filename
 
@@ -126,9 +124,9 @@ class FileService:
             exist_ok=True
         )
 
-        filename = (
-            f"{chat_id}{extension}"
-        )
+        # Each replacement gets a distinct path, so rollback cleanup or old-file
+        # cleanup can never remove the newly uploaded chat avatar.
+        filename = f"{chat_id}_{uuid4().hex}{extension}"
 
         file_path = directory / filename
 

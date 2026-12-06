@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
+from typing import Callable
 
-from src.database.db import AsyncSession, get_session
 from src.services.auth_service import AuthService
 from src.api.schemas.user_schema import UserCreate
 from src.auth.jwt_handler import JWTHandler
 from src.api.schemas.token_schema import RefreshTokenRequest
 from src.redis.rate_limiter import RateLimiter
+from src.transactions.unit_of_work import UnitOfWork
+from src.api.dependencies.uow import get_uow_factory
 
 jwt_handler = JWTHandler()
 
@@ -19,8 +21,8 @@ async def limit_auth(request: Request) -> None:
     limiter: RateLimiter = request.app.state.auth_limiter
     await limiter.check(request)
 
-async def get_auth_service(session: AsyncSession = Depends(get_session)):
-    return AuthService(session=session, jwt_handler=jwt_handler)
+async def get_auth_service(uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory)):
+    return AuthService(uow_factory=uow_factory, jwt_handler=jwt_handler)
 
 
 @auth_route.post("/register", dependencies=[Depends(limit_auth)], status_code=201)

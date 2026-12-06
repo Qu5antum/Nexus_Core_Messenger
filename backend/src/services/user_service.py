@@ -5,27 +5,25 @@ from fastapi import UploadFile
 from fastapi.responses import FileResponse
 from pathlib import Path
 import json
+from typing import Callable
 
-from src.database.db import AsyncSession
 from src.api.schemas.user_schema import UserOut, UserUpdate
-from src.repositories.user_repository import UserRepository
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.file_service import FileService
 from .helper import Helper
 from src.exception_handlers.file_exception import FileNotFoundException
 from src.redis.redis_service import RedisService
-
+from src.transactions.unit_of_work import UnitOfWork
 
 logger = logging.getLogger("user")
 
 
 class UserService:
-    def __init__(self, session: AsyncSession, redis_service: RedisService):
-        self.session = session
-        self.user_repo = UserRepository(session=self.session)
+    def __init__(self, uow_factory: Callable[[], UnitOfWork], redis_service: RedisService):
+        self.uow_factory = uow_factory
         self.file_service = FileService()
-        self.helper = Helper(session=self.session)
+        self.helper = Helper(self.uow_factory)
         self.redis = redis_service
 
     @staticmethod
@@ -37,17 +35,18 @@ class UserService:
         return f"user:profile:{current_user_id}"
 
     async def get_user_by_phone_number(self, phone_number: str) -> UserOut:
-        user = await self.user_repo.get_user_by_phone_number(phone_number=phone_number)
+        async with self.uow_factory() as uow:
+            user = await uow.users.get_user_by_phone_number(phone_number=phone_number)
 
-        if not user: 
-            logger.warning(
-                "User not found by this number",
-                extra={"phone_number": phone_number}
-            )
+            if not user: 
+                logger.warning(
+                    "User not found by this number",
+                    extra={"phone_number": phone_number}
+                )
 
-            return NotFoundException("User not found")
+                return NotFoundException("User not found")
 
-        logger.info("Successful response of user")
+            logger.info("Successful response of user")
 
         return user
 
@@ -100,52 +99,56 @@ class UserService:
         return response
 
     async def update_profile(self, current_user_id: UUID, user_update: UserUpdate, avatar_file: UploadFile | None = None) -> dict[str, str]:
-        user = await self.helper.get_user_obj_or_404(user_id=current_user_id)
+        new_file_key: str | None = None
+        old_avatar_key: str | None = None
 
-        file_key: str | None = None
+        if avatar_file:
+            new_file_key = await self.file_service.save_avatar_file(
+                user_id=current_user_id,
+                file=avatar_file,
+            )
 
         try:
-            data = user_update.model_dump(
-                exclude_unset=True,
-                exclude_none=True,
-            )
+            async with self.uow_factory() as uow:
+                user = await uow.users.get(current_user_id)
 
-            if user.avatar_url and avatar_file:
-                await self.file_service.delete_file(file_key=user.avatar_url)
+                if not user:
+                    logger.info("User not found, user id: %s", current_user_id)
 
-            if avatar_file:
-                file_key = (
-                    await self.file_service.save_avatar_file(
-                        user_id=current_user_id,
-                        file=avatar_file
-                    )
+                    raise NotFoundException("User not found")
+
+                data = user_update.model_dump(
+                    exclude_unset=True,
+                    exclude_none=True
                 )
 
-            user.avatar_url = file_key
+                if new_file_key:
+                    old_avatar_key = user.avatar_url
+                    data["avatar_url"] = new_file_key
 
-            await self.user_repo.update(user, data)
-
-            await self.redis.delete(self._get_user_by_id_cache_key(current_user_id))
-            await self.redis.delete(self._get_user_profile_by_id_cache_key(current_user_id))
-
-            logger.info(f"User removed from redis cache key, user_id: {current_user_id}")
-
-            logger.info("User profile successfully updated")
-
-            return {"detail": "User profile updated"}
+                await uow.users.update(user, data)
 
         except (SQLAlchemyError, IntegrityError) as e:
-            await self.session.rollback()
-
             logger.error(
                 f"Error, profile not updated: {e}",
-                extra={"user_id": str(current_user_id)}
+                extra={"user_id": str(current_user_id)},
             )
 
-            if file_key:
-                await self.file_service.delete_file(file_key=file_key)
+            if new_file_key:
+                await self.file_service.delete_file(file_key=new_file_key)
 
-            raise DatabaseException("Database error") from e
+            raise DatabaseException("Database error, while update user profile") from e
+
+        if old_avatar_key and new_file_key and old_avatar_key != new_file_key:
+            await self.file_service.delete_file(file_key=old_avatar_key)
+
+        await self.redis.delete(self._get_user_by_id_cache_key(current_user_id))
+        await self.redis.delete(self._get_user_profile_by_id_cache_key(current_user_id))
+
+        logger.info(f"User removed from redis cache key, user_id: {current_user_id}")
+        logger.info("User profile successfully updated")
+
+        return {"detail": "User profile updated"}
 
     async def get_user_avatar_profile(self, user_id: UUID) -> FileResponse:
         user = await self.helper.get_user_obj_or_404(user_id=user_id)
@@ -164,5 +167,6 @@ class UserService:
 
         return FileResponse(
             path=file_path,
-            media_type="image/*"
+            media_type="image/*",
+            headers={"Cache-Control": "no-store"},
         )
