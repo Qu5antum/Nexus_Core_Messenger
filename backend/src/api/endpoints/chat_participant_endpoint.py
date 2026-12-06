@@ -13,9 +13,6 @@ from src.transactions.unit_of_work import UnitOfWork
 from src.api.dependencies.uow import get_uow_factory
 from src.api.dependencies.redis import get_redis_service
 
-redis_service = RedisService()
-
-
 chat_participant_route = APIRouter(
     prefix="/api",
     tags=["Chat_Participant"]

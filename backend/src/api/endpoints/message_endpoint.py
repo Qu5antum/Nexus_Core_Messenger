@@ -1,28 +1,31 @@
 from fastapi import APIRouter, Depends, UploadFile, File, Form, Request
 from uuid import UUID
+from typing import Callable
 
-from src.database.db import AsyncSession, get_session
 from src.database.models import User, UserRole
 from src.services.message_service import MessageService
 from src.api.schemas.message_schema import MessageResponse, MessageRequest, MessageUpdate, ForwardMessageSchema
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
 from src.redis.rate_limiter import RateLimiter
-
+from src.transactions.unit_of_work import UnitOfWork
+from src.api.dependencies.uow import get_uow_factory
+from src.api.dependencies.redis import get_redis_service
 
 message_route = APIRouter(
     prefix="/api",
     tags=["Message"]
 )
 
-redis_service = RedisService()
-
 async def limit_message(request: Request) -> None:
     limiter: RateLimiter = request.app.state.message_limiter
     await limiter.check(request)
 
-async def get_message_service(session: AsyncSession = Depends(get_session)):
-    return MessageService(session=session, redis_service=redis_service)
+async def get_message_service(
+    uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory), 
+    redis_service: RedisService = Depends(get_redis_service)
+):
+    return MessageService(uow_factory=uow_factory, redis_service=redis_service)
 
 
 @message_route.post("/chat/{chat_id}/message/send", response_model=MessageResponse, status_code=201)

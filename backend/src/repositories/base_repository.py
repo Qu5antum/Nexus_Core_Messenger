@@ -71,10 +71,9 @@ class BaseRepository(AbstractRepository):
             if hasattr(obj, key):
                 setattr(obj, key, value)
         
-        await self.session.flush(obj)
+        await self.session.flush()
 
         return obj
-
 
     async def delete(self, obj: Any) -> None:
         await self.session.delete(obj)
