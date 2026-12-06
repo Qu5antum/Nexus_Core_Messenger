@@ -1,23 +1,26 @@
 from fastapi import APIRouter, Depends, UploadFile, Form, File
 from uuid import UUID
+from typing import Callable
 
-from src.database.db import AsyncSession, get_session
 from src.services.user_service import UserService
 from src.api.schemas.user_schema import UserOut, UserUpdate
 from src.database.models import User, UserRole
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
-
-redis_service = RedisService()
-
+from src.transactions.unit_of_work import UnitOfWork
+from src.api.dependencies.uow import get_uow_factory
+from src.api.dependencies.redis import get_redis_service
 
 user_route = APIRouter(
     prefix="/api",
     tags=["User"]
 )
 
-async def get_user_service(session: AsyncSession = Depends(get_session)):
-    return UserService(session=session, redis_service=redis_service)
+async def get_user_service(
+    uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory),
+    redis_service: RedisService = Depends(get_redis_service)
+):
+    return UserService(uow_factory=uow_factory, redis_service=redis_service)
 
 
 @user_route.get("/user", response_model=UserOut, status_code=200)
