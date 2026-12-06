@@ -139,7 +139,7 @@ class UserService:
 
             raise DatabaseException("Database error, while update user profile") from e
 
-        if old_avatar_key and new_file_key:
+        if old_avatar_key and new_file_key and old_avatar_key != new_file_key:
             await self.file_service.delete_file(file_key=old_avatar_key)
 
         await self.redis.delete(self._get_user_by_id_cache_key(current_user_id))
@@ -167,5 +167,6 @@ class UserService:
 
         return FileResponse(
             path=file_path,
-            media_type="image/*"
+            media_type="image/*",
+            headers={"Cache-Control": "no-store"},
         )

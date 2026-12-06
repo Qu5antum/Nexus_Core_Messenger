@@ -186,11 +186,18 @@ class ChatService:
 
 		await self.helper.get_owner_or_403(current_user_id, chat_id)
 
-		old_avatar_url = chat.chat_avatar_url
+		old_avatar_url: str | None = None
 		file_key: str | None = None
 
 		try:
 			async with self.uow_factory() as uow:
+				chat_to_update = await uow.chats.get(chat_id)
+
+				if not chat_to_update:
+					logger.warning("Chat not found, chat id: %s", chat_id)
+					
+					raise NotFoundException("Chat not found")
+
 				data = chat_update.model_dump(exclude_unset=True, exclude_none=True)
 
 				if file:
@@ -198,10 +205,11 @@ class ChatService:
 						chat_id,
 						file,
 					)
-					chat.chat_avatar_url = file_key
+					old_avatar_url = chat_to_update.chat_avatar_url
+					chat_to_update.chat_avatar_url = file_key
 
 				updated_chat = await uow.chats.update(
-					chat,
+					chat_to_update,
 					data,
 				)
 
@@ -222,7 +230,7 @@ class ChatService:
 
 			raise DatabaseException("Chat not updated") from e
 
-		if old_avatar_url and file_key:
+		if old_avatar_url and file_key and old_avatar_url != file_key:
 			await self.file_service.delete_file(file_key=old_avatar_url)
 
 		for user_id in user_ids:
@@ -447,6 +455,7 @@ class ChatService:
 		return FileResponse(
 			path=file_path,
 			media_type="image/*",
+			headers={"Cache-Control": "no-store"},
 		)
 
 	async def get_users_common_groups(self, user_id: UUID, current_user_id: UUID) -> list[CommonChatResponse]:
