@@ -1,7 +1,7 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
 import logging
+from typing import Callable
 
-from src.database.db import AsyncSession, get_session
 from src.auth.jwt_bearer import CurrentUser
 from src.auth.jwt_handler import JWTHandler
 from src.exception_handlers.user_exceptions import UnauthorizedException
@@ -9,10 +9,12 @@ from src.redis.redis_service import RedisService
 from src.websocket.connectoin_manager import ConnectionManager
 from src.websocket.websocket_service import WebsocketService
 from src.services.message_service import MessageService
+from src.transactions.unit_of_work import UnitOfWork
+from src.api.dependencies.uow import get_uow_factory
+from src.api.dependencies.redis import get_redis_service
 
 logger = logging.getLogger("websocket")
 
-redis_service = RedisService()
 jwt_handler = JWTHandler()
 current_user = CurrentUser(jwt_handler=jwt_handler)
 manager = ConnectionManager()
@@ -23,16 +25,20 @@ websocket_route = APIRouter(
 )
 
 
-async def get_message_service(session: AsyncSession = Depends(get_session)):
-    return MessageService(session=session, redis_service=redis_service)
+async def get_message_service(
+    uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory),
+    redis_service: RedisService = Depends(get_redis_service)
+):
+    return MessageService(uow_factory=uow_factory, redis_service=redis_service)
 
 
 def get_websocket_service(
-    session: AsyncSession = Depends(get_session),
+    uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory),
+    redis_service: RedisService = Depends(get_redis_service),
     message_service: MessageService = Depends(get_message_service),
 ):
     return WebsocketService(
-        session=session,
+        uow_factory=uow_factory,
         manager=manager,
         message_service=message_service,
         redis=redis_service
