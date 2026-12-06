@@ -31,27 +31,47 @@ class ChatSubscriber:
             logger.warning("ChatSubscriber.start called while already running")
             return
 
-        self.pubsub = await self.redis.pubsub()
-        await self.pubsub.psubscribe("chat:*")
         self.running = True
-        logger.info("ChatSubscriber started; subscribed to chat:*")
 
-        try:
-            await self.listen()
+        while self.running:
+            try:
+                self.pubsub = await self.redis.pubsub()
+                
+                await self.pubsub.psubscribe("chat:*")
 
-        finally:
-            self.running = False
+                logger.info("ChatSubscriber connected; subscribed to chat:*")
 
-            if self.pubsub is not None:
-                await self.pubsub.aclose()
-                self.pubsub = None
+                await self.listen()
+
+            except asyncio.CancelledError:
+                raise
+
+            except Exception:
+                logger.exception("ChatSubscriber failed; retrying Redis subscription")
+
+                if self.running:
+                    await asyncio.sleep(2)
+
+            finally:
+                if self.pubsub is not None:
+                    try:
+                        await self.pubsub.aclose()
+
+                    except Exception:
+                        logger.exception("Error while closing Redis PubSub connection")
+
+                    self.pubsub = None
 
     async def stop(self) -> None:
         """Stop the listening loop and close the Redis PubSub connection."""
         self.running = False
 
         if self.pubsub is not None:
-            await self.pubsub.aclose()
+            try:
+                await self.pubsub.aclose()
+
+            except Exception:
+                logger.exception("Error while stopping Redis PubSub connection")
             self.pubsub = None
 
         logger.info("ChatSubscriber stopped")
@@ -95,6 +115,8 @@ class ChatSubscriber:
                 "message_updated",
                 "message_deleted",
                 "chat.read",
+                "participant.add",
+                "participant.remove"
             }:
                 await self.broadcast_chat_event(payload, redis_message.get("channel"))
 
@@ -125,11 +147,17 @@ class ChatSubscriber:
         if not chat_id_value:
             logger.warning("Chat event has no chat_id: %s", payload.get("type"))
             return
-
+        
         chat_id = UUID(str(chat_id_value))
         participants = await self.participant_repo.get_participants(chat_id)
         user_ids = [participant.user_id for participant in participants]
 
+        if payload.get("type") == "participant.remove" and payload.get("user_id"):
+            removed_user_id = UUID(str(payload["user_id"]))
+
+            if removed_user_id not in user_ids:
+                user_ids.append(removed_user_id)
+        
         await self.manager.send_to_users(user_ids, payload)
         
         logger.info(

@@ -30,9 +30,10 @@ export default function Chat() {
         setForwardingMessage(null);
     };
 
-    const { chatId = '' } = useParams()
-    const navigate = useNavigate()
-    const currentUserId = localStorage.getItem('user_id') || ''
+	const { chatId = '' } = useParams()
+	const navigate = useNavigate()
+	const handleParticipantRemoved = useCallback(() => navigate('/'), [navigate])
+	const currentUserId = localStorage.getItem('user_id') || ''
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const [newParticipantPhone, setNewParticipantPhone] = useState('')
 
@@ -66,10 +67,11 @@ export default function Chat() {
         chatId,
         currentUserId,
         setMessages: chatData.setMessages,
-        setOnlineUsers: chatData.setOnlineUsers,
-        setParticipants: chatData.setParticipants,
-        scrollToBottom: () => scrollToBottom(),
-    })
+		setOnlineUsers: chatData.setOnlineUsers,
+		setParticipants: chatData.setParticipants,
+		scrollToBottom: () => scrollToBottom(),
+		onParticipantRemoved: handleParticipantRemoved,
+	})
 
     const currentUsername = localStorage.getItem('username') || ''
     const isGroupChat = chatData.chat?.is_group === true

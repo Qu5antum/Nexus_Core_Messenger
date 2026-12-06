@@ -72,6 +72,7 @@ class ChatPublisher:
         last_read_at: Any,
     ) -> int:
         timestamp = last_read_at.isoformat() if hasattr(last_read_at, "isoformat") else str(last_read_at)
+
         return await self.publish_event(
             chat_id,
             {
@@ -80,6 +81,34 @@ class ChatPublisher:
                 "user_id": str(user_id),
                 "last_read_at": timestamp,
             },
+        )
+
+    async def publish_participant_add_to_the_chat(
+        self,
+        chat_id: UUID,
+        user_id: UUID
+    ):
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "participant.add",
+                "chat_id": str(chat_id),
+                "user_id": str(user_id)
+            }
+        )
+
+    async def publish_participant_remove_from_the_chat(
+        self,
+        chat_id: UUID,
+        user_id: UUID
+    ):
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "participant.remove",
+                "chat_id": str(chat_id),
+                "user_id": str(user_id)
+            }
         )
 
     async def publish_message(self, message: MessageResponse) -> int:

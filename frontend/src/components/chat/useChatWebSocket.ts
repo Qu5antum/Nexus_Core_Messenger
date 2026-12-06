@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { buildWsUrl } from '../../api/client'
-import { markChatAsRead } from '../../api/chats'
+import { getParticipants, markChatAsRead } from '../../api/chats'
 import type {
     Message,
     Participant,
@@ -13,9 +13,10 @@ type UseChatWebSocketOptions = {
     currentUserId: string
     token?: string | null
     setMessages: React.Dispatch<React.SetStateAction<Message[]>>
-    setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
-    setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
-    scrollToBottom: (smooth?: boolean) => void
+		setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
+		setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
+		scrollToBottom: (smooth?: boolean) => void
+		onParticipantRemoved: () => void
 }
 
 const normalizeId = (value: unknown): string =>
@@ -26,9 +27,10 @@ export function useChatWebSocket({
     currentUserId,
     token,
     setMessages,
-    setOnlineUsers,
-    setParticipants,
-    scrollToBottom,
+		setOnlineUsers,
+		setParticipants,
+		scrollToBottom,
+		onParticipantRemoved,
 }: UseChatWebSocketOptions) {
     const wsRef = useRef<WebSocket | null>(null)
     const chatIdRef = useRef(chatId)
@@ -141,9 +143,66 @@ export function useChatWebSocket({
                     return
                 }
 
-                const payload = parsed as WebSocketPayload
+				const payload = parsed as WebSocketPayload
 
-                if (
+				if (payload.type === 'participant.add') {
+					const eventChatId = normalizeId(payload.chat_id)
+					const activeChatId = chatIdRef.current
+					if (eventChatId && eventChatId === normalizeId(activeChatId)) {
+						void getParticipants(activeChatId)
+							.then(participants => {
+								if (normalizeId(chatIdRef.current) !== eventChatId) {
+									return
+								}
+								setParticipants(participants)
+								setOnlineUsers(
+									new Set(
+										participants
+										.filter(participant => participant.user?.is_online)
+										.map(participant =>
+											normalizeId(participant.user?.id ?? participant.user_id)
+										)
+										.filter(Boolean)
+									)
+								)
+							})
+							.catch(cause => {
+								console.error(
+									'Failed to refresh participants after participant.add:',
+									cause
+								)
+							})
+					}
+					return
+				}
+
+				if (payload.type === 'participant.remove') {
+					const eventChatId = normalizeId(payload.chat_id)
+					const removedUserId = normalizeId(payload.user_id)
+					if (
+						eventChatId &&
+						eventChatId === normalizeId(chatIdRef.current) &&
+						removedUserId
+					) {
+						setParticipants(previous =>
+							previous.filter(
+								participant =>
+									normalizeId(getParticipantUserId(participant)) !== removedUserId
+							)
+						)
+						setOnlineUsers(previous => {
+							const next = new Set(previous)
+							next.delete(removedUserId)
+							return next
+						})
+						if (removedUserId === normalizeId(currentUserId)) {
+							onParticipantRemoved()
+						}
+					}
+					return
+				}
+
+				if (
                     payload.type === 'user.online' ||
                     payload.type === 'user.offline'
                 ) {
@@ -272,7 +331,7 @@ export function useChatWebSocket({
                 wsRef.current = null
             }
         }
-    }, [token, currentUserId, setMessages, setOnlineUsers, setParticipants])
+	}, [token, currentUserId, setMessages, setOnlineUsers, setParticipants, onParticipantRemoved])
 
     return wsRef
 }

@@ -20,6 +20,7 @@ import {
     deleteChat,
     getUnreadMessagesCount,
 } from '../api/chats'
+import { buildWsUrl } from '../api/client'
 
 type Chat = {
     id: string
@@ -61,6 +62,7 @@ export default function ChatsList() {
     const currentUserId = localStorage.getItem('user_id') || ''
 
     const avatarUrlsRef = useRef<Set<string>>(new Set())
+    const reloadChatsRef = useRef<() => Promise<void>>(async () => {})
 
     const revokeAvatarUrl = (url?: string | null) => {
         if (url && url.startsWith('blob:')) {
@@ -142,6 +144,8 @@ export default function ChatsList() {
         }
     }
 
+    reloadChatsRef.current = load
+
     useEffect(() => {
         load()
         return () => {
@@ -149,6 +153,48 @@ export default function ChatsList() {
                 URL.revokeObjectURL(url)
             })
             avatarUrlsRef.current.clear()
+        }
+    }, [])
+
+    useEffect(() => {
+        const token = localStorage.getItem('access_token')
+        if (!token) {
+            return
+        }
+
+        const socket = new WebSocket(buildWsUrl(token))
+        socket.onmessage = event => {
+            if (typeof event.data !== 'string') {
+                return
+            }
+
+            try {
+                const payload: unknown = JSON.parse(event.data)
+                if (
+                    payload &&
+                    typeof payload === 'object' &&
+                    'type' in payload &&
+                    (payload.type === 'participant.add' ||
+                        payload.type === 'participant.remove')
+                ) {
+                    void reloadChatsRef.current()
+                }
+            } catch (cause) {
+                console.error('Failed to parse chat-list WebSocket event:', cause)
+            }
+        }
+
+        socket.onerror = event => {
+            console.error('Chat-list WebSocket error:', event)
+        }
+
+        return () => {
+            if (
+                socket.readyState === WebSocket.OPEN ||
+                socket.readyState === WebSocket.CONNECTING
+            ) {
+                socket.close()
+            }
         }
     }, [])
 
