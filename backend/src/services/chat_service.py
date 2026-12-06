@@ -13,6 +13,7 @@ from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.file_exception import FileNotFoundException
+from src.exception_handlers.access_denied_exception import AccessDeniedException
 from .helper import Helper
 from .file_service import FileService
 from src.redis.redis_service import RedisService
@@ -493,11 +494,25 @@ class ChatService:
 	async def mark_chat_as_read(self, chat_id: UUID, current_user_id: UUID) -> None:
 		await self.helper.get_chat_or_404(chat_id)
 
-		particpant = await self.helper.get_participant_or_403(current_user_id, chat_id)
-
 		try:
 			async with self.uow_factory() as uow:
-				particpant.last_read_at = datetime.now(timezone.utc)
+				participant = await uow.chat_participants.is_participant(
+					current_user_id,
+					chat_id
+				)
+	
+				if not participant:
+					logger.warning(
+						"User not participant in chat",
+						extra={
+							"chat_id": str(chat_id),
+							"user_id": str(current_user_id)
+						}
+					)
+	
+					raise AccessDeniedException("User not participant in chat")
+				
+				participant.last_read_at = datetime.now(timezone.utc)
 
 				await uow.session.flush()
 
@@ -513,7 +528,7 @@ class ChatService:
 		await self.chat_publisher.publish_chat_read(
 			chat_id=chat_id,
 			user_id=current_user_id,
-			last_read_at=particpant.last_read_at,
+			last_read_at=participant.last_read_at,
 		)
 
 		logger.info("Message published for mark message as read, chat id: %s", chat_id)
