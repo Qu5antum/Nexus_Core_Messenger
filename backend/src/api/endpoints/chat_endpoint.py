@@ -1,15 +1,16 @@
 from fastapi import APIRouter, Depends, UploadFile, Form, Request
 from uuid import UUID
+from typing import Callable
 
-from src.database.db import AsyncSession, get_session
 from src.database.models import User, UserRole
 from src.services.chat_service import ChatService
 from src.api.schemas.chat_schema import ChatResponse, ChatCreate, ChatUpdate, CommonChatResponse
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
 from src.redis.rate_limiter import RateLimiter
-
-redis_service = RedisService()
+from src.transactions.unit_of_work import UnitOfWork
+from src.api.dependencies.uow import get_uow_factory
+from src.api.dependencies.redis import get_redis_service
 
 
 chat_route = APIRouter(
@@ -21,8 +22,11 @@ async def limit_chat(request: Request) -> None:
     limiter: RateLimiter = request.app.state.chat_limiter
     await limiter.check(request)
 
-async def get_chat_service(session: AsyncSession = Depends(get_session)):
-	return ChatService(session=session, redis_service=redis_service)
+async def get_chat_service(
+	uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory),
+	redis_service: RedisService = Depends(get_redis_service)
+):
+	return ChatService(uow_factory=uow_factory, redis_service=redis_service)
 
 
 @chat_route.post("/chat/private_chat/create", response_model=ChatResponse, status_code=201)

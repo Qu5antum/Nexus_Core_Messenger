@@ -1,110 +1,108 @@
 from uuid import UUID
 import logging
-from typing import Optional
+from typing import Optional, Callable
 
-from src.database.db import AsyncSession
 from src.database.models import Chat, ChatParticipant, Message, User
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.access_denied_exception import AccessDeniedException
-from src.repositories.chat_repository import ChatRepository
-from src.repositories.chat_participant_repository import ChatParticipantRepository
-from src.repositories.message_repository import MessageRepository
-from src.repositories.user_repository import UserRepository
+from src.transactions.unit_of_work import UnitOfWork
 
 logger = logging.getLogger("helper")
 
 
 class Helper:
-	def __init__(self, session: AsyncSession):
-		self.session = session
-		self.user_repo = UserRepository(session=self.session)
-		self.chat_repo = ChatRepository(session=self.session)
-		self.chat_participant_repo = ChatParticipantRepository(session=self.session)
-		self.message_repo = MessageRepository(session=self.session)
+	def __init__(self, uow_factory: Callable[[], UnitOfWork]):
+		self.uow_factory = uow_factory
 
 	async def get_chat_or_404(self, chat_id: UUID) -> Optional[Chat]:
-		chat = await self.chat_repo.get(chat_id)
+		async with self.uow_factory() as uow:
+			chat = await uow.chats.get(chat_id)
 
-		if not chat:
-			logger.warning(
-				"Chat not found",
-				extra={"chat_id": str(chat_id)}
-			)
+			if not chat:
+				logger.warning(
+					"Chat not found",
+					extra={"chat_id": str(chat_id)}
+				)
 
-			raise NotFoundException("Chat not found")
+				raise NotFoundException("Chat not found")
 
-		return chat
+			return chat
 
 	async def get_owner_or_403(self, owner_id: UUID, chat_id: UUID) -> Optional[Chat]:
-		is_owner = await self.chat_repo.get_chat_by_owner_id(owner_id, chat_id)
-		
-		if not is_owner:
-			logger.warning(
-				"User not owner of this chat",
-				extra={
-					"chat_id": str(chat_id),
-					"user_id": str(owner_id)
-				}
-			)
+		async with self.uow_factory() as uow:
+			is_owner = await uow.chats.get_chat_by_owner_id(owner_id, chat_id)
+			
+			if not is_owner:
+				logger.warning(
+					"User not owner of this chat",
+					extra={
+						"chat_id": str(chat_id),
+						"user_id": str(owner_id)
+					}
+				)
 
-			raise AccessDeniedException("Permision denied, this group chat not belong to user")
+				raise AccessDeniedException("Permision denied, this group chat not belong to user")
 
-		return is_owner
+			return is_owner
 
 	async def get_participant_or_403(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
-		participant = await self.chat_participant_repo.is_participant(
-			user_id,
-			chat_id
-		)
-
-		if not participant:
-			logger.warning(
-				"User not participant in chat",
-				extra={
-					"chat_id": str(chat_id),
-					"user_id": str(user_id)
-				}
+		async with self.uow_factory() as uow:
+			participant = await uow.chat_participants.is_participant(
+				user_id,
+				chat_id
 			)
 
-			raise AccessDeniedException("User not participant in chat")
+			if not participant:
+				logger.warning(
+					"User not participant in chat",
+					extra={
+						"chat_id": str(chat_id),
+						"user_id": str(user_id)
+					}
+				)
 
-		return participant
+				raise AccessDeniedException("User not participant in chat")
+
+			return participant
 
 	async def get_participant_or_404(self, participant_id: UUID) -> Optional[ChatParticipant]:
-		participant = await self.chat_participant_repo.get(participant_id)
+		async with self.uow_factory() as uow:
+			participant = await uow.chat_participants.get(participant_id)
 
-		if not participant:
-			logger.warning(
-				"Participant not found",
-				extra={"participant_id": str(participant_id)}
-			)
+			if not participant:
+				logger.warning(
+					"Participant not found",
+					extra={"participant_id": str(participant_id)}
+				)
 
-			raise NotFoundException("Participant not found")
+				raise NotFoundException("Participant not found")
 
-		return participant
+			return participant
 
 	async def get_message_or_404(self, message_id: UUID) -> Optional[Message]:
-		message = await self.message_repo.get(message_id)
+		async with self.uow_factory() as uow:
+			message = await uow.messages.get(message_id)
 
-		if not message:
-			logger.warning(
-				"Message not found",
-				extra={"message_id": str(message_id)}
-			)
+			if not message:
+				logger.warning(
+					"Message not found",
+					extra={"message_id": str(message_id)}
+				)
 
-			raise NotFoundException("Message not found")
+				raise NotFoundException("Message not found")
 
-		return message
+			return message
 
 	async def get_user_obj_or_404(self, user_id: UUID) -> Optional[User]:
-		user = await self.user_repo.get_obj(id=user_id)
+		async with self.uow_factory() as uow:
+			user = await uow.users.get_obj(id=user_id)
 
-		if not user:
-			logger.warning(
-				"User not found",
-				extra={"user_id": str(user_id)}
-			)
+			if not user:
+				logger.warning(
+					"User not found",
+					extra={"user_id": str(user_id)}
+				)
 
-			raise NotFoundException("User not found")
+				raise NotFoundException("User not found")
 
-		return user
+			return user

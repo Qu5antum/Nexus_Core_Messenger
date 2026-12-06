@@ -43,15 +43,9 @@ class BaseRepository(AbstractRepository):
         self.session = session
 
     async def create(self, **kwargs) -> Any:
-        try:
-            new_object = self.model(**kwargs)  
-            self.session.add(new_object)
-            await self.session.flush()
-            await self.session.refresh(new_object)
-
-        except:
-            await self.session.rollback()
-            raise
+        new_object = self.model(**kwargs)  
+        self.session.add(new_object)
+        await self.session.flush()
 
         return new_object
 
@@ -73,33 +67,20 @@ class BaseRepository(AbstractRepository):
         return result.scalars().all()
     
     async def update(self, obj: Any, data: Dict[str, Any]) -> Any:
-        try:
-            for key, value in data.items():
-                if hasattr(obj, key):
-                    setattr(obj, key, value)
-            
-            await self.session.commit()
-            await self.session.refresh(obj)
-
-            return obj
-
-        except:
-            await self.session.rollback()
-            raise
-
-    async def delete(self, obj: Any) -> Any:
-        try:
-            await self.session.delete(obj)
-            await self.session.commit()
-
-            return obj
+        for key, value in data.items():
+            if hasattr(obj, key):
+                setattr(obj, key, value)
         
-        except:
-            await self.session.rollback()
-            raise
+        await self.session.flush(obj)
+
+        return obj
+
+
+    async def delete(self, obj: Any) -> None:
+        await self.session.delete(obj)
+        await self.session.flush()
 
     async def add_all(self, obj_list: Sequence[Any]) -> None:
         self.session.add_all(obj_list)
         await self.session.flush()
-        await self.session.commit()
-        return None
+        
