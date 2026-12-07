@@ -11,6 +11,7 @@ import {
     useNavigate,
     useParams,
 } from 'react-router-dom'
+import { useAuth } from '../AuthContext'
 import {
     getCurrentUserProfile,
     updateProfile,
@@ -25,8 +26,8 @@ import {
 
 type UserProfile = {
     id: string
-    username: string
-    phone_number: string
+    username?: string | null
+    phone_number?: string | null
     description?: string | null
 }
 
@@ -48,6 +49,7 @@ type CommonChat = {
 export default function UserProfile() {
     const navigate = useNavigate()
     const { userId } = useParams()
+    const { updateUsername } = useAuth()
 
     const currentUserId =
         localStorage.getItem('user_id') || ''
@@ -482,20 +484,16 @@ export default function UserProfile() {
             const hasNewAvatar =
                 selectedAvatar !== null
 
-            const updatedUser =
-                await updateProfile({
-                    username:
-                        username.trim(),
+            await updateProfile({
+                username: username.trim(),
+                phoneNumber: phoneNumber.trim(),
+                description: description.trim(),
+                avatarFile: selectedAvatar,
+            })
 
-                    phoneNumber:
-                        phoneNumber.trim(),
-
-                    description:
-                        description.trim(),
-
-                    avatarFile:
-                        selectedAvatar,
-                })
+            // PATCH returns a detail message, not the updated user object.
+            // Reload the canonical profile so the displayed fields match the database.
+            const updatedUser = await getCurrentUserProfile()
 
             setProfile(
                 updatedUser
@@ -531,11 +529,7 @@ export default function UserProfile() {
                 )
             }
 
-            localStorage.setItem(
-                'username',
-                updatedUser.username ||
-                    ''
-            )
+            updateUsername(updatedUser.username || '')
 
             setSuccess(
                 'Профиль успешно обновлён'

@@ -4,6 +4,7 @@ export type User = {
     id: string
     username?: string | null
     phone_number?: string | null
+    description?: string | null
     avatar?: string | null
 }
 
@@ -30,14 +31,20 @@ export const getUserAvatar = async (
     return URL.createObjectURL(response.data)
 }
 
+export type CurrentUserProfile = {
+    id: string
+    username: string
+    phone_number: string
+    description?: string | null
+}
 
 export const getUserByPhone = (phone: string) => 
     api.get('/api/user', { params: { phone_number: phone } }).then(r => r.data)
 
-export const getCurrentUserProfile = () =>
-    api
-        .get('/api/user/profile')
-        .then((response) => response.data)
+export const getCurrentUserProfile = async (): Promise<CurrentUserProfile> => {
+    const response = await api.get<CurrentUserProfile>('/api/user/profile')
+    return response.data
+}
 
 
 export type UpdateProfileData = {

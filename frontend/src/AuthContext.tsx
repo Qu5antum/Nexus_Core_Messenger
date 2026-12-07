@@ -6,6 +6,7 @@ type AuthContextType = {
     token: string | null
     userId: string | null
     username: string | null
+    updateUsername: (username: string) => void
     login: (username: string, password: string) => Promise<void>
     logout: () => void
     register: (data: any) => Promise<any>
@@ -71,11 +72,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         navigate('/login')
     }
 
+    const updateUsername = (newUsername: string) => {
+        setUsername(newUsername)
+    }
+
     const register = (data: any) => authApi.register(data)
     
 
     return (
-        <AuthContext.Provider value={{ token, userId, username, login, logout, register }}>
+        <AuthContext.Provider value={{ token, userId, username, updateUsername, login, logout, register }}>
             {children}
         </AuthContext.Provider>
     )
