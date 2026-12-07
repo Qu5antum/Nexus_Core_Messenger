@@ -1,7 +1,7 @@
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
-
 import pytest
 from pydantic import SecretStr
 from sqlalchemy.exc import SQLAlchemyError
@@ -10,6 +10,8 @@ from src.api.schemas.user_schema import UserCreate
 from src.database.models import UserRole
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.not_found_exception import NotFoundException
+from src.exception_handlers.user_exceptions import UnauthorizedException
 from src.services.auth_service import AuthService
 
 
@@ -99,3 +101,122 @@ async def test_add_new_user_wraps_database_error() -> None:
 
     assert isinstance(error.value.__cause__, SQLAlchemyError)
     uow.__aexit__.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_auth_user_returns_tokens_for_valid_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, _, uow = make_service()
+    user_id = uuid4()
+
+    stored_user = SimpleNamespace(
+        id=user_id,
+        username="alice",
+        password="stored-password-hash",
+        is_active=True,
+        role=UserRole.USER,
+    )
+
+    uow.users.get_user_with_username.return_value = stored_user
+    verify_password = MagicMock(return_value=True)
+
+    monkeypatch.setattr("src.services.auth_service.verify_password", verify_password)
+
+    service.jwt_handler.create_access_token.return_value = "access-token"
+    service.jwt_handler.create_refresh_token.return_value = "refresh-token"
+    credentials = SimpleNamespace(username="alice", password="correct-password")
+
+    result = await service.auth_user(credentials)
+
+    assert result == {
+        "access_token": "access-token",
+        "refresh_token": "refresh-token",
+        "token_type": "bearer",
+        "role": UserRole.USER,
+    }
+
+    uow.users.get_user_with_username.assert_awaited_once_with(username="alice")
+    verify_password.assert_called_once_with("correct-password", "stored-password-hash")
+
+    service.jwt_handler.create_access_token.assert_called_once()
+    access_token_kwargs = service.jwt_handler.create_access_token.call_args.kwargs
+
+    assert access_token_kwargs["subject"] == str(user_id)
+    assert access_token_kwargs["role"] == UserRole.USER
+    assert isinstance(access_token_kwargs["expires_delta"], timedelta)
+
+    service.jwt_handler.create_refresh_token.assert_called_once_with(
+        subject=str(user_id)
+    )
+
+
+@pytest.mark.asyncio
+async def test_auth_user_rejects_unknown_username() -> None:
+    service, _, uow = make_service()
+    credentials = SimpleNamespace(username="missing-user", password="password")
+
+    with pytest.raises(NotFoundException, match="User not found"):
+        await service.auth_user(credentials)
+
+    uow.users.get_user_with_username.assert_awaited_once_with(
+        username="missing-user"
+    )
+
+    service.jwt_handler.create_access_token.assert_not_called()
+    service.jwt_handler.create_refresh_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_auth_user_rejects_invalid_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, _, uow = make_service()
+
+    stored_user = SimpleNamespace(
+        id=uuid4(),
+        username="alice",
+        password="stored-password-hash",
+        is_active=True,
+        role=UserRole.USER,
+    )
+    uow.users.get_user_with_username.return_value = stored_user
+    verify_password = MagicMock(return_value=False)
+
+    monkeypatch.setattr("src.services.auth_service.verify_password", verify_password)
+    credentials = SimpleNamespace(username="alice", password="wrong-password")
+
+    with pytest.raises(UnauthorizedException, match="Invalid credentials"):
+        await service.auth_user(credentials)
+
+    verify_password.assert_called_once_with("wrong-password", "stored-password-hash")
+    service.jwt_handler.create_access_token.assert_not_called()
+    service.jwt_handler.create_refresh_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_auth_user_rejects_inactive_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, _, uow = make_service()
+
+    stored_user = SimpleNamespace(
+        id=uuid4(),
+        username="alice",
+        password="stored-password-hash",
+        is_active=False,
+        role=UserRole.USER,
+    )
+
+    uow.users.get_user_with_username.return_value = stored_user
+    verify_password = MagicMock(return_value=True)
+
+    monkeypatch.setattr("src.services.auth_service.verify_password", verify_password)
+    credentials = SimpleNamespace(username="alice", password="correct-password")
+
+    with pytest.raises(UnauthorizedException, match="User is inactive"):
+        await service.auth_user(credentials)
+
+    verify_password.assert_called_once_with("correct-password", "stored-password-hash")
+    service.jwt_handler.create_access_token.assert_not_called()
+    service.jwt_handler.create_refresh_token.assert_not_called()
