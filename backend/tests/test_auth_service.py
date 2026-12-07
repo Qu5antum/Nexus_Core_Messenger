@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 import pytest
+from jose import JWTError
 from pydantic import SecretStr
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -37,6 +38,7 @@ def make_service() -> tuple[AuthService, MagicMock, MagicMock]:
     uow.__aexit__ = AsyncMock(return_value=False)
 
     uow.users = MagicMock()
+    uow.users.get = AsyncMock()
     uow.users.get_user_with_username = AsyncMock(return_value=None)
     uow.users.create = AsyncMock()
 
@@ -220,3 +222,114 @@ async def test_auth_user_rejects_inactive_user(
     verify_password.assert_called_once_with("correct-password", "stored-password-hash")
     service.jwt_handler.create_access_token.assert_not_called()
     service.jwt_handler.create_refresh_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_returns_new_access_token_for_active_user() -> None:
+    service, _, uow = make_service()
+    user_id = uuid4()
+    active_user = SimpleNamespace(id=user_id, role=UserRole.USER, is_active=True)
+    service.jwt_handler.decode_token.return_value = {
+        "token_type": "refresh",
+        "sub": str(user_id),
+    }
+    service.jwt_handler.create_access_token.return_value = "new-access-token"
+    uow.users.get.return_value = active_user
+
+    result = await service.refresh_token("valid-refresh-token")
+
+    assert result == {
+        "access_token": "new-access-token",
+        "token_type": "bearer",
+    }
+    service.jwt_handler.decode_token.assert_called_once_with("valid-refresh-token")
+    uow.users.get.assert_awaited_once_with(user_id)
+    service.jwt_handler.create_access_token.assert_called_once()
+    access_token_kwargs = service.jwt_handler.create_access_token.call_args.kwargs
+    assert access_token_kwargs["subject"] == str(user_id)
+    assert access_token_kwargs["role"] == UserRole.USER
+    assert isinstance(access_token_kwargs["expires_delta"], timedelta)
+    service.jwt_handler.create_refresh_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rejects_invalid_or_expired_token() -> None:
+    service, uow_factory, _ = make_service()
+    service.jwt_handler.decode_token.side_effect = JWTError("invalid token")
+
+    with pytest.raises(UnauthorizedException, match="Token expired"):
+        await service.refresh_token("invalid-refresh-token")
+
+    uow_factory.assert_not_called()
+    service.jwt_handler.create_access_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rejects_access_token_type() -> None:
+    service, uow_factory, _ = make_service()
+    service.jwt_handler.decode_token.return_value = {
+        "token_type": "access",
+        "sub": str(uuid4()),
+    }
+
+    with pytest.raises(UnauthorizedException, match="Invalid token type"):
+        await service.refresh_token("access-token")
+
+    uow_factory.assert_not_called()
+    service.jwt_handler.create_access_token.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"token_type": "refresh"},
+        {"token_type": "refresh", "sub": "not-a-uuid"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_refresh_token_rejects_missing_or_invalid_subject(
+    payload: dict[str, str],
+) -> None:
+    service, uow_factory, _ = make_service()
+    service.jwt_handler.decode_token.return_value = payload
+
+    with pytest.raises(UnauthorizedException, match="Invalid token payload"):
+        await service.refresh_token("refresh-token-with-invalid-subject")
+
+    uow_factory.assert_not_called()
+    service.jwt_handler.create_access_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rejects_token_for_missing_user() -> None:
+    service, _, uow = make_service()
+    user_id = uuid4()
+    service.jwt_handler.decode_token.return_value = {
+        "token_type": "refresh",
+        "sub": str(user_id),
+    }
+    uow.users.get.return_value = None
+
+    with pytest.raises(NotFoundException, match="User not found"):
+        await service.refresh_token("refresh-token-for-missing-user")
+
+    uow.users.get.assert_awaited_once_with(user_id)
+    service.jwt_handler.create_access_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rejects_inactive_user() -> None:
+    service, _, uow = make_service()
+    user_id = uuid4()
+    inactive_user = SimpleNamespace(id=user_id, role=UserRole.USER, is_active=False)
+    service.jwt_handler.decode_token.return_value = {
+        "token_type": "refresh",
+        "sub": str(user_id),
+    }
+    uow.users.get.return_value = inactive_user
+
+    with pytest.raises(UnauthorizedException, match="User is inactive"):
+        await service.refresh_token("refresh-token-for-inactive-user")
+
+    uow.users.get.assert_awaited_once_with(user_id)
+    service.jwt_handler.create_access_token.assert_not_called()
