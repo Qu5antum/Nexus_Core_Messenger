@@ -116,7 +116,8 @@ class ChatSubscriber:
                 "message_deleted",
                 "chat.read",
                 "participant.add",
-                "participant.remove"
+                "participant.remove",
+                "participant.leave",
             }:
                 await self.broadcast_chat_event(payload, redis_message.get("channel"))
 
@@ -149,23 +150,49 @@ class ChatSubscriber:
             return
         
         chat_id = UUID(str(chat_id_value))
-        participants = await self.participant_repo.get_participants(chat_id)
-        user_ids = [participant.user_id for participant in participants]
+        user_ids = []
 
-        if payload.get("type") == "participant.remove" and payload.get("user_id"):
-            removed_user_id = UUID(str(payload["user_id"]))
+        # a temporary solution to warn the user about the deletion of a chat (Will change)
+        if payload.get("type") in {"participant.remove", "participant.leave"} and payload.get("user_id"):
+            target_user_id = UUID(str(payload["user_id"]))
 
-            if removed_user_id not in user_ids:
-                user_ids.append(removed_user_id)
-        
-        await self.manager.send_to_users(user_ids, payload)
+            try:
+                participants = await self.participant_repo.get_participants(chat_id)
+                user_ids = [participant.user_id for participant in participants]
+                await self.manager.send_to_users(user_ids, payload)
+                
+            except Exception:
+                logger.exception(
+                    "Failed to notify remaining chat participants about participant event",
+                    extra={"chat_id": str(chat_id), "user_id": str(target_user_id)},
+                )
+
+            if payload.get("type") == "participant.remove":
+                target_payload = {
+                    "type": "participant.removed",
+                    "chat_id": str(chat_id),
+                    "user_id": str(target_user_id),
+                    "message": "Вы были удалены из группы",
+                }
+            else:
+                target_payload = payload
+
+            await self.manager.send_to_user(target_user_id, target_payload)
+
+            recipient_count = len(user_ids) + 1
+
+        else:
+            participants = await self.participant_repo.get_participants(chat_id)
+            user_ids = [participant.user_id for participant in participants]
+            await self.manager.send_to_users(user_ids, payload)
+            recipient_count = len(user_ids)
         
         logger.info(
             "Chat event delivered to participants",
             extra={
                 "chat_id": str(chat_id),
                 "event_type": payload.get("type"),
-                "recipient_count": len(user_ids),
+                "recipient_count": recipient_count,
                 "message_id": payload.get("message_id")
                 or (payload.get("data") or {}).get("id"),
             },

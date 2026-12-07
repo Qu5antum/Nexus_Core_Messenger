@@ -174,9 +174,22 @@ export default function ChatsList() {
                     payload &&
                     typeof payload === 'object' &&
                     'type' in payload &&
-                    (payload.type === 'participant.add' ||
-                        payload.type === 'participant.remove')
+	                    (payload.type === 'participant.add' ||
+	                        payload.type === 'participant.remove' ||
+	                        payload.type === 'participant.leave' ||
+	                        payload.type === 'participant.removed')
                 ) {
+                    if (
+                        payload.type === 'participant.removed' &&
+                        'user_id' in payload &&
+                        String(payload.user_id) === currentUserId
+                    ) {
+                        const message =
+                            'message' in payload && typeof payload.message === 'string'
+                                ? payload.message
+                                : 'Вы были удалены из группы'
+                        window.alert(message)
+                    }
                     void reloadChatsRef.current()
                 }
             } catch (cause) {

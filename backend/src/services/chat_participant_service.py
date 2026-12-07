@@ -114,13 +114,24 @@ class ChatParticipantService:
 				exc_info=True,
 				extra={"user_id": str(user.id) if user else None}
 			)
+
 			raise DatabaseException("Participant not added in chat") from e
 
 		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+
+		logger.info(f"Participants removed from redis cache, chat id: {chat_id}")
+
 		await self.redis.delete(self._get_user_chats_cache_key(user.id))
 		await self.redis.delete(self._get_common_chats_of_user_cache_key(user.id))
 
+		logger.info(f"User chats removed from redis cahce, user id: {user.id}")
+
 		try:
+			logger.info(
+				"participant.add event published",
+				extra={"chat_id": str(chat_id), "user_id": str(user.id)},
+			)
+			
 			await self.chat_pub.publish_participant_add_to_the_chat(chat_id, user.id)
 			
 		except Exception:
@@ -128,16 +139,12 @@ class ChatParticipantService:
 				"Participant was added, but participant.add event could not be published",
 				extra={"chat_id": str(chat_id), "user_id": str(user.id)},
 			)
-		else:
-			logger.info(
-				"participant.add event published",
-				extra={"chat_id": str(chat_id), "user_id": str(user.id)},
-			)
 
 		logger.info(
 			"New participant added to the chat",
 			extra={"chat_id": str(chat_id), "user_id": str(user.id)}
 		)
+
 		return {"detail": "New participant added to the chat"}
 
 	async def remove_participant_from_chat(self, chat_id: UUID, participant_id: UUID, current_user_id: UUID) -> dict[str, str]:
@@ -170,10 +177,20 @@ class ChatParticipantService:
 			raise DatabaseException("Database error, participant not removed") from e
 
 		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+		
+		logger.info(f"Participants removed from redis cache, chat id: {chat_id}")
+
 		await self.redis.delete(self._get_user_chats_cache_key(removed_user_id))
 		await self.redis.delete(self._get_common_chats_of_user_cache_key(removed_user_id))
 
+		logger.info(f"User chats removed from redis cahce, user id: {removed_user_id}")
+
 		try:
+			logger.info(
+				"participant.remove event published",
+				extra={"chat_id": str(chat_id), "user_id": str(removed_user_id)},
+			)
+			
 			await self.chat_pub.publish_participant_remove_from_the_chat(chat_id, removed_user_id)
 
 		except Exception:
@@ -181,16 +198,12 @@ class ChatParticipantService:
 				"Participant was removed, but participant.remove event could not be published",
 				extra={"chat_id": str(chat_id), "user_id": str(removed_user_id)},
 			)
-		else:
-			logger.info(
-				"participant.remove event published",
-				extra={"chat_id": str(chat_id), "user_id": str(removed_user_id)},
-			)
 
 		logger.info(
 			"User successfully removed from the chat",
 			extra={"chat_id": str(chat_id), "user_id": str(current_user_id)}
 		)
+
 		return {"detail": "User removed from the chat"}
 
 	async def get_participants_chat(self, chat_id: UUID, current_user_id: UUID) -> list[ChatParticipantResponse]:
@@ -275,6 +288,20 @@ class ChatParticipantService:
 		await self.redis.delete(self._get_common_chats_of_user_cache_key(current_user_id))
 
 		logger.info(f"User chats removed from redis cache, user_id: {current_user_id}")
+
+		try:
+			logger.info(
+				"participant.leave event published",
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			await self.chat_pub.publish_participant_leave_from_chat(chat_id, current_user_id)
+
+		except Exception:
+			logger.exception(
+				"Participant left, but participant.leave event could not be published",
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
 
 		logger.info(
 			"Chat group is empty, chat deleted",

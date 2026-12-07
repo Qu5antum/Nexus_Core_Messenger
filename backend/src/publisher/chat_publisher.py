@@ -87,13 +87,13 @@ class ChatPublisher:
         self,
         chat_id: UUID,
         user_id: UUID
-    ):
+    ) -> int:
         return await self.publish_event(
             chat_id,
             {
                 "type": "participant.add",
                 "chat_id": str(chat_id),
-                "user_id": str(user_id)
+                "user_id": str(user_id),
             }
         )
 
@@ -101,13 +101,27 @@ class ChatPublisher:
         self,
         chat_id: UUID,
         user_id: UUID
-    ):
+    ) -> int:
         return await self.publish_event(
             chat_id,
             {
                 "type": "participant.remove",
                 "chat_id": str(chat_id),
-                "user_id": str(user_id)
+                "user_id": str(user_id),
+            }
+        )
+
+    async def publish_participant_leave_from_chat(
+        self,
+        chat_id: UUID,
+        user_id: UUID
+    ) -> int:
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "participant.leave",
+                "chat_id": str(chat_id),
+                "user_id": str(user_id),
             }
         )
 

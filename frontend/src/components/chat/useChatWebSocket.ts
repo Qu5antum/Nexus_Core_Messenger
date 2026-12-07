@@ -16,7 +16,7 @@ type UseChatWebSocketOptions = {
 		setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
 		setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
 		scrollToBottom: (smooth?: boolean) => void
-		onParticipantRemoved: () => void
+		onParticipantRemoved: (message?: string) => void
 }
 
 const normalizeId = (value: unknown): string =>
@@ -176,34 +176,70 @@ export function useChatWebSocket({
 					return
 				}
 
-				if (payload.type === 'participant.remove') {
-					const eventChatId = normalizeId(payload.chat_id)
-					const removedUserId = normalizeId(payload.user_id)
+				if (payload.type === 'participant.removed') {
 					if (
-						eventChatId &&
-						eventChatId === normalizeId(chatIdRef.current) &&
-						removedUserId
+						normalizeId(payload.chat_id) === normalizeId(chatIdRef.current) &&
+						normalizeId(payload.user_id) === normalizeId(currentUserId)
 					) {
-						setParticipants(previous =>
-							previous.filter(
-								participant =>
-									normalizeId(getParticipantUserId(participant)) !== removedUserId
-							)
-						)
-						setOnlineUsers(previous => {
-							const next = new Set(previous)
-							next.delete(removedUserId)
-							return next
-						})
-						if (removedUserId === normalizeId(currentUserId)) {
-							onParticipantRemoved()
-						}
+						onParticipantRemoved(payload.message)
 					}
 					return
 				}
 
-				if (
-                    payload.type === 'user.online' ||
+					if (payload.type === 'participant.remove') {
+						const eventChatId = normalizeId(payload.chat_id)
+						const removedUserId = normalizeId(payload.user_id)
+						if (
+							eventChatId &&
+							eventChatId === normalizeId(chatIdRef.current) &&
+							removedUserId
+						) {
+							setParticipants(previous =>
+								previous.filter(
+									participant =>
+										normalizeId(getParticipantUserId(participant)) !== removedUserId
+								)
+							)
+							setOnlineUsers(previous => {
+								const next = new Set(previous)
+								next.delete(removedUserId)
+								return next
+							})
+							if (removedUserId === normalizeId(currentUserId)) {
+								onParticipantRemoved(payload.message)
+							}
+						}
+						return
+					}
+
+					if (payload.type === 'participant.leave') {
+						const eventChatId = normalizeId(payload.chat_id)
+						const leavingUserId = normalizeId(payload.user_id)
+						if (
+							eventChatId &&
+							eventChatId === normalizeId(chatIdRef.current) &&
+							leavingUserId
+						) {
+							setParticipants(previous =>
+								previous.filter(
+									participant =>
+										normalizeId(getParticipantUserId(participant)) !== leavingUserId
+								)
+							)
+							setOnlineUsers(previous => {
+								const next = new Set(previous)
+								next.delete(leavingUserId)
+								return next
+							})
+							if (leavingUserId === normalizeId(currentUserId)) {
+								onParticipantRemoved()
+							}
+						}
+						return
+					}
+
+					if (
+	                    payload.type === 'user.online' ||
                     payload.type === 'user.offline'
                 ) {
                     const isOnline = payload.type === 'user.online'
