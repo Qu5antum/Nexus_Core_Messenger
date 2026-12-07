@@ -63,6 +63,11 @@ export default function ChatsList() {
 
     const avatarUrlsRef = useRef<Set<string>>(new Set())
     const reloadChatsRef = useRef<() => Promise<void>>(async () => {})
+    const activeChatIdRef = useRef<string | undefined>(chatId)
+
+    useEffect(() => {
+        activeChatIdRef.current = chatId
+    }, [chatId])
 
     const revokeAvatarUrl = (url?: string | null) => {
         if (url && url.startsWith('blob:')) {
@@ -170,6 +175,57 @@ export default function ChatsList() {
 
             try {
                 const payload: unknown = JSON.parse(event.data)
+                if (
+                    payload &&
+                    typeof payload === 'object' &&
+                    'type' in payload
+                ) {
+                    const messageEvent = payload as {
+                        type?: string
+                        chat_id?: string
+                        data?: { sender_id?: string }
+                    }
+                    const senderId = String(
+                        messageEvent.data?.sender_id || ''
+                    ).toLowerCase()
+
+                    if (
+                        messageEvent.type === 'message_created' &&
+                        messageEvent.chat_id &&
+                        senderId &&
+                        senderId !== currentUserId.toLowerCase()
+                    ) {
+                        const eventChatId = String(messageEvent.chat_id)
+
+                        if (
+                            eventChatId.toLowerCase() !==
+                            String(activeChatIdRef.current || '').toLowerCase()
+                        ) {
+                            void getUnreadMessagesCount(eventChatId)
+                                .then(count => {
+                                    setChats(previous =>
+                                        previous.map(chat =>
+                                            String(chat.id).toLowerCase() ===
+                                            eventChatId.toLowerCase()
+                                                ? {
+                                                    ...chat,
+                                                    unread_count: Number(count) || 0,
+                                                }
+                                                : chat
+                                        )
+                                    )
+                                })
+                                .catch(cause => {
+                                    console.error(
+                                        'Failed to refresh unread count after message_created:',
+                                        cause
+                                    )
+                                })
+                        }
+                        return
+                    }
+                }
+
                 if (
                     payload &&
                     typeof payload === 'object' &&

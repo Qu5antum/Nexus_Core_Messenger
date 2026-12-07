@@ -554,6 +554,8 @@ class ChatService:
 					sender_id=current_user_id
 				)
 
+				logger.info("Successful response of messages count, chat id: %s, user id: %s", chat_id, current_user_id)
+
 				return messages_count
 
 			messages_count = await uow.messages.get_unread_messages_count_in_chat_of_user(
@@ -561,5 +563,7 @@ class ChatService:
 				sender_id=current_user_id, 
 				last_read_at=particpant.last_read_at
 			)
+
+		logger.info("Successful response of messages count, chat id: %s, user id: %s", chat_id, current_user_id)
 
 		return messages_count
