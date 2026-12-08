@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
@@ -28,6 +29,7 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chats = MagicMock()
     uow.chats.get = AsyncMock()
     uow.chats.create = AsyncMock()
+    uow.chats.get_chat_if_private_title_as_username = AsyncMock()
     uow.chats.update = AsyncMock()
     uow.chats.delete = AsyncMock()
 
@@ -56,6 +58,110 @@ def make_group_chat(chat_id=None) -> SimpleNamespace:
         description="Group for studying",
         owner_id=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_get_chat_by_id_returns_cached_chat_after_access_checks() -> None:
+    service, redis, _ = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    cache_key = f"chat:{chat_id}:user:{current_user_id}"
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+    redis.get.return_value = json.dumps(
+        {
+            "id": str(chat_id),
+            "is_group": True,
+            "title": "Study group",
+            "description": "Group for studying",
+        }
+    )
+
+    result = await service.get_chat_by_id(chat_id, current_user_id)
+
+    assert result.id == chat_id
+    assert result.is_group is True
+    assert result.title == "Study group"
+    assert result.description == "Group for studying"
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    redis.get.assert_awaited_once_with(cache_key)
+    redis.set.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_chat_by_id_loads_and_caches_chat_on_cache_miss() -> None:
+    service, redis, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    cache_key = f"chat:{chat_id}:user:{current_user_id}"
+    chat = make_group_chat(chat_id)
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+    redis.get.return_value = None
+    uow.chats.get_chat_if_private_title_as_username.return_value = chat
+
+    result = await service.get_chat_by_id(chat_id, current_user_id)
+
+    assert result.id == chat_id
+    assert result.is_group is True
+    assert result.title == chat.title
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chats.get_chat_if_private_title_as_username.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        result.model_dump_json(),
+        expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_chat_by_id_raises_not_found_when_repository_returns_no_chat() -> None:
+    service, redis, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+    redis.get.return_value = None
+    uow.chats.get_chat_if_private_title_as_username.return_value = None
+
+    with pytest.raises(NotFoundException, match="Chat not found"):
+        await service.get_chat_by_id(chat_id, current_user_id)
+
+    uow.chats.get_chat_if_private_title_as_username.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_chat_by_id_propagates_participant_access_denial_before_cache_lookup() -> None:
+    service, redis, _ = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("User not participant in chat")
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.get_chat_by_id(chat_id, current_user_id)
+
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+    service.uow_factory.assert_not_called()
 
 
 @pytest.mark.asyncio
