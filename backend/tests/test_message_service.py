@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.message_schema import MessageRequest, MessageResponse
+from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate
 from src.database.models import MessageType
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.db_exception import DatabaseException
@@ -23,6 +23,8 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.messages = MagicMock()
     uow.messages.create = AsyncMock()
     uow.messages.get_message_with_sender = AsyncMock()
+    uow.messages.get_message_with_chat_id_sender_id = AsyncMock()
+    uow.messages.update = AsyncMock()
     uow.message_attachments = MagicMock()
     uow.message_attachments.create = AsyncMock()
     uow.chats = MagicMock()
@@ -265,3 +267,169 @@ async def test_send_message_wraps_database_error_and_removes_saved_file() -> Non
     service.file_service.delete_file.assert_awaited_once_with(file_key=file_key)
     redis.delete.assert_not_awaited()
     uow.chats.get_chat_with_participants.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_edit_message_updates_message_publishes_event_and_invalidates_caches() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    participant_user_ids = [uuid4(), sender_id]
+    original_message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+        text="Old text",
+    )
+    updated_message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+        text="Updated text",
+    )
+    uow.messages.get_message_with_chat_id_sender_id.return_value = original_message
+    uow.messages.get_message_with_sender.return_value = updated_message
+    uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
+        chat_participants=[
+            SimpleNamespace(user_id=user_id) for user_id in participant_user_ids
+        ]
+    )
+    service.chat_pub.publish_message_updated = AsyncMock()
+
+    result = await service.edit_message(
+        chat_id,
+        message_id,
+        sender_id,
+        MessageUpdate(text="Updated text"),
+    )
+
+    assert result.id == message_id
+    assert result.text == "Updated text"
+    assert original_message.edited_at is not None
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(sender_id, chat_id)
+    uow.messages.get_message_with_chat_id_sender_id.assert_awaited_once_with(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    uow.messages.update.assert_awaited_once_with(
+        original_message,
+        {"text": "Updated text"},
+    )
+    uow.messages.get_message_with_sender.assert_awaited_once_with(message_id)
+    service.chat_pub.publish_message_updated.assert_awaited_once_with(message=result)
+    assert redis.delete.await_args_list == [
+        *[
+            call(f"chat:{chat_id}:user:{user_id}:messages")
+            for user_id in participant_user_ids
+        ],
+        call(f"message:{message_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_edit_message_raises_when_message_does_not_exist() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    uow.messages.get_message_with_chat_id_sender_id.return_value = None
+    service.chat_pub.publish_message_updated = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Message not found"):
+        await service.edit_message(
+            chat_id,
+            message_id,
+            sender_id,
+            MessageUpdate(text="Updated text"),
+        )
+
+    uow.messages.update.assert_not_awaited()
+    uow.messages.get_message_with_sender.assert_not_awaited()
+    service.chat_pub.publish_message_updated.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_edit_message_raises_when_updated_message_cannot_be_loaded() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    original_message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    uow.messages.get_message_with_chat_id_sender_id.return_value = original_message
+    uow.messages.get_message_with_sender.return_value = None
+    service.chat_pub.publish_message_updated = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Updated message not found"):
+        await service.edit_message(
+            chat_id,
+            message_id,
+            sender_id,
+            MessageUpdate(text="Updated text"),
+        )
+
+    uow.messages.update.assert_awaited_once_with(
+        original_message,
+        {"text": "Updated text"},
+    )
+    service.chat_pub.publish_message_updated.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_edit_message_checks_chat_membership_before_database_access() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    service.helper.get_participant_or_403.side_effect = AccessDeniedException(
+        "User not participant in chat"
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.edit_message(
+            chat_id,
+            message_id,
+            sender_id,
+            MessageUpdate(text="Updated text"),
+        )
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(sender_id, chat_id)
+    uow.messages.get_message_with_chat_id_sender_id.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_edit_message_wraps_database_error() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    original_message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    uow.messages.get_message_with_chat_id_sender_id.return_value = original_message
+    uow.messages.update.side_effect = SQLAlchemyError("update failed")
+    service.chat_pub.publish_message_updated = AsyncMock()
+
+    with pytest.raises(DatabaseException, match="Message not updated"):
+        await service.edit_message(
+            chat_id,
+            message_id,
+            sender_id,
+            MessageUpdate(text="Updated text"),
+        )
+
+    service.chat_pub.publish_message_updated.assert_not_awaited()
+    uow.chats.get_chat_with_participants.assert_not_awaited()
+    redis.delete.assert_not_awaited()
