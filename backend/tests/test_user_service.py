@@ -1,11 +1,13 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.user_schema import UserOut
+from src.api.schemas.user_schema import UserOut, UserUpdate
+from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.user_service import UserService
 
@@ -32,6 +34,23 @@ def make_user(user_id=None) -> SimpleNamespace:
         created_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
         updated_at=None,
     )
+
+
+def make_update_profile_service() -> tuple[UserService, AsyncMock, MagicMock]:
+    redis = AsyncMock()
+    uow = MagicMock()
+    uow.__aenter__ = AsyncMock(return_value=uow)
+    uow.__aexit__ = AsyncMock(return_value=False)
+    uow.users = MagicMock()
+    uow.users.get = AsyncMock()
+    uow.users.update = AsyncMock()
+
+    uow_factory = MagicMock(return_value=uow)
+    service = UserService(
+        uow_factory=uow_factory,
+        redis_service=redis,
+    )
+    return service, redis, uow
 
 
 @pytest.mark.asyncio
@@ -154,3 +173,107 @@ async def test_get_current_user_profile_propagates_not_found_without_caching() -
     redis.get.assert_awaited_once_with(cache_key)
     service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id)
     redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_profile_updates_fields_and_invalidates_user_caches() -> None:
+    service, redis, uow = make_update_profile_service()
+    user = make_user()
+    uow.users.get.return_value = user
+    user_update = UserUpdate(
+        username="alice-updated",
+        phone_number="+15550000002",
+        description="Updated description",
+    )
+
+    result = await service.update_profile(user.id, user_update)
+
+    assert result == {"detail": "User profile updated"}
+    uow.users.get.assert_awaited_once_with(user.id)
+    uow.users.update.assert_awaited_once_with(
+        user,
+        {
+            "username": "alice-updated",
+            "phone_number": "+15550000002",
+            "description": "Updated description",
+        },
+    )
+    assert redis.delete.await_args_list == [
+        call(f"user:{user.id}"),
+        call(f"user:profile:{user.id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_update_profile_replaces_avatar_and_deletes_old_file() -> None:
+    service, redis, uow = make_update_profile_service()
+    user = make_user()
+    user.avatar_url = "avatars/old.png"
+    uow.users.get.return_value = user
+    service.file_service.save_avatar_file = AsyncMock(
+        return_value="avatars/new.png"
+    )
+    service.file_service.delete_file = AsyncMock()
+    avatar_file = object()
+    user_update = UserUpdate(username="alice-updated")
+
+    result = await service.update_profile(
+        user.id,
+        user_update,
+        avatar_file=avatar_file,
+    )
+
+    assert result == {"detail": "User profile updated"}
+    service.file_service.save_avatar_file.assert_awaited_once_with(
+        user_id=user.id,
+        file=avatar_file,
+    )
+    uow.users.update.assert_awaited_once_with(
+        user,
+        {"username": "alice-updated", "avatar_url": "avatars/new.png"},
+    )
+    service.file_service.delete_file.assert_awaited_once_with(
+        file_key="avatars/old.png"
+    )
+    assert redis.delete.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_update_profile_raises_not_found_without_updating_or_invalidating_cache() -> None:
+    service, redis, uow = make_update_profile_service()
+    user_id = uuid4()
+    uow.users.get.return_value = None
+
+    with pytest.raises(NotFoundException, match="User not found"):
+        await service.update_profile(
+            user_id,
+            UserUpdate(username="alice-updated"),
+        )
+
+    uow.users.update.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_profile_wraps_database_error_and_removes_new_avatar() -> None:
+    service, redis, uow = make_update_profile_service()
+    user = make_user()
+    uow.users.get.return_value = user
+    uow.users.update.side_effect = SQLAlchemyError("update failed")
+    service.file_service.save_avatar_file = AsyncMock(
+        return_value="avatars/new.png"
+    )
+    service.file_service.delete_file = AsyncMock()
+    avatar_file = object()
+
+    with pytest.raises(DatabaseException, match="Database error"):
+        await service.update_profile(
+            user.id,
+            UserUpdate(username="alice-updated"),
+            avatar_file=avatar_file,
+        )
+
+    service.file_service.delete_file.assert_awaited_once_with(
+        file_key="avatars/new.png"
+    )
+    redis.delete.assert_not_awaited()
