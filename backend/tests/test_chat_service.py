@@ -32,7 +32,10 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chat_participants.get_private_chat_of_two_user = AsyncMock()
     uow.chat_participants.get_user_ids_by_chat_id = AsyncMock()
     uow.chat_participants.get_user_participant_in_chats = AsyncMock()
+    uow.chat_participants.is_participant = AsyncMock()
     uow.chat_participants.create = AsyncMock()
+    uow.session = MagicMock()
+    uow.session.flush = AsyncMock()
     uow.chats = MagicMock()
     uow.chats.get = AsyncMock()
     uow.chats.create = AsyncMock()
@@ -458,6 +461,87 @@ async def test_get_users_common_groups_rejects_request_for_current_user() -> Non
     redis.get.assert_not_awaited()
     redis.set.assert_not_awaited()
     service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mark_chat_as_read_updates_timestamp_flushes_and_publishes_event() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(last_read_at=None)
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.is_participant.return_value = participant
+    service.chat_publisher.publish_chat_read = AsyncMock()
+
+    result = await service.mark_chat_as_read(chat_id, current_user_id)
+
+    assert result is None
+    assert participant.last_read_at is not None
+    assert participant.last_read_at.tzinfo is not None
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    uow.chat_participants.is_participant.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.session.flush.assert_awaited_once_with()
+    service.chat_publisher.publish_chat_read.assert_awaited_once_with(
+        chat_id=chat_id,
+        user_id=current_user_id,
+        last_read_at=participant.last_read_at,
+    )
+
+
+@pytest.mark.asyncio
+async def test_mark_chat_as_read_rejects_non_participant_without_publishing() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.is_participant.return_value = None
+    service.chat_publisher.publish_chat_read = AsyncMock()
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.mark_chat_as_read(chat_id, current_user_id)
+
+    uow.session.flush.assert_not_awaited()
+    service.chat_publisher.publish_chat_read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mark_chat_as_read_propagates_missing_chat_without_opening_uow() -> None:
+    service, _, _ = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        side_effect=NotFoundException("Chat not found")
+    )
+    service.chat_publisher.publish_chat_read = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Chat not found"):
+        await service.mark_chat_as_read(chat_id, current_user_id)
+
+    service.uow_factory.assert_not_called()
+    service.chat_publisher.publish_chat_read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mark_chat_as_read_wraps_database_error_and_does_not_publish() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(last_read_at=None)
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.is_participant.return_value = participant
+    uow.session.flush.side_effect = SQLAlchemyError("flush failed")
+    service.chat_publisher.publish_chat_read = AsyncMock()
+
+    with pytest.raises(
+        DatabaseException,
+        match="Database error, chat not marked as read",
+    ):
+        await service.mark_chat_as_read(chat_id, current_user_id)
+
+    service.chat_publisher.publish_chat_read.assert_not_awaited()
 
 
 @pytest.mark.asyncio
