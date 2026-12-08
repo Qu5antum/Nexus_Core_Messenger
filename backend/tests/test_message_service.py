@@ -25,8 +25,11 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.messages.get_message_with_sender = AsyncMock()
     uow.messages.get_message_with_chat_id_sender_id = AsyncMock()
     uow.messages.update = AsyncMock()
+    uow.messages.delete = AsyncMock()
     uow.message_attachments = MagicMock()
     uow.message_attachments.create = AsyncMock()
+    uow.message_attachments.get_attachments_by_message_id = AsyncMock()
+    uow.message_attachments.count_attachments_that_has_same_file_key = AsyncMock()
     uow.chats = MagicMock()
     uow.chats.get_chat_with_participants = AsyncMock()
 
@@ -431,5 +434,153 @@ async def test_edit_message_wraps_database_error() -> None:
         )
 
     service.chat_pub.publish_message_updated.assert_not_awaited()
+    uow.chats.get_chat_with_participants.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_deletes_message_file_publishes_event_and_invalidates_caches() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    file_key = "chat-files/attachment.png"
+    message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    participant_user_ids = [uuid4(), sender_id]
+    uow.messages.get_message_with_chat_id_sender_id.return_value = message
+    uow.message_attachments.get_attachments_by_message_id.return_value = [
+        SimpleNamespace(file_key=file_key),
+        SimpleNamespace(file_key=None),
+    ]
+    uow.message_attachments.count_attachments_that_has_same_file_key.return_value = 0
+    uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
+        chat_participants=[
+            SimpleNamespace(user_id=user_id) for user_id in participant_user_ids
+        ]
+    )
+    service.chat_pub.publish_message_deleted = AsyncMock()
+    service.file_service.delete_file = AsyncMock()
+
+    result = await service.delete_message(chat_id, message_id, sender_id)
+
+    assert result == {"detail": "Message deleted"}
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(sender_id, chat_id)
+    uow.messages.get_message_with_chat_id_sender_id.assert_awaited_once_with(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    uow.message_attachments.get_attachments_by_message_id.assert_awaited_once_with(
+        message_id=message_id
+    )
+    uow.messages.delete.assert_awaited_once_with(message)
+    service.chat_pub.publish_message_deleted.assert_awaited_once_with(
+        chat_id=chat_id,
+        message_id=message_id,
+    )
+    uow.message_attachments.count_attachments_that_has_same_file_key.assert_awaited_once_with(
+        file_key
+    )
+    service.file_service.delete_file.assert_awaited_once_with(file_key=file_key)
+    assert redis.delete.await_args_list == [
+        *[
+            call(f"chat:{chat_id}:user:{user_id}:messages")
+            for user_id in participant_user_ids
+        ],
+        call(f"message:{message_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delete_message_keeps_file_when_other_attachments_still_reference_it() -> None:
+    service, _, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    file_key = "chat-files/shared.png"
+    uow.messages.get_message_with_chat_id_sender_id.return_value = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    uow.message_attachments.get_attachments_by_message_id.return_value = [
+        SimpleNamespace(file_key=file_key)
+    ]
+    uow.message_attachments.count_attachments_that_has_same_file_key.return_value = 1
+    uow.chats.get_chat_with_participants.return_value = None
+    service.chat_pub.publish_message_deleted = AsyncMock()
+    service.file_service.delete_file = AsyncMock()
+
+    result = await service.delete_message(chat_id, message_id, sender_id)
+
+    assert result == {"detail": "Message deleted"}
+    service.file_service.delete_file.assert_not_awaited()
+    uow.message_attachments.count_attachments_that_has_same_file_key.assert_awaited_once_with(
+        file_key
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_message_raises_when_message_does_not_exist() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    uow.messages.get_message_with_chat_id_sender_id.return_value = None
+    service.chat_pub.publish_message_deleted = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Message not found"):
+        await service.delete_message(chat_id, message_id, sender_id)
+
+    uow.messages.delete.assert_not_awaited()
+    uow.message_attachments.get_attachments_by_message_id.assert_not_awaited()
+    service.chat_pub.publish_message_deleted.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_checks_chat_membership_before_database_access() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    service.helper.get_participant_or_403.side_effect = AccessDeniedException(
+        "User not participant in chat"
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.delete_message(chat_id, message_id, sender_id)
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(sender_id, chat_id)
+    uow.messages.get_message_with_chat_id_sender_id.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_wraps_database_error_without_invalidating_caches() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    sender_id = uuid4()
+    message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+    )
+    uow.messages.get_message_with_chat_id_sender_id.return_value = message
+    uow.message_attachments.get_attachments_by_message_id.return_value = []
+    uow.messages.delete.side_effect = SQLAlchemyError("delete failed")
+    service.chat_pub.publish_message_deleted = AsyncMock()
+
+    with pytest.raises(DatabaseException, match="Database error, message not deleted"):
+        await service.delete_message(chat_id, message_id, sender_id)
+
+    service.chat_pub.publish_message_deleted.assert_not_awaited()
     uow.chats.get_chat_with_participants.assert_not_awaited()
     redis.delete.assert_not_awaited()
