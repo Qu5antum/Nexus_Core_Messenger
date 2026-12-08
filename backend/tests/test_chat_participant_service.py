@@ -82,6 +82,124 @@ def make_participant_record(chat_id=None, user_id=None) -> SimpleNamespace:
 
 
 @pytest.mark.asyncio
+async def test_leave_chat_deletes_participant_invalidates_caches_and_publishes_event() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
+    chat = SimpleNamespace(owner_id=uuid4())
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    service.chat_pub.publish_participant_leave_from_chat = AsyncMock()
+
+    result = await service.leave_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "User successfully leaved from chat"}
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chat_participants.delete.assert_awaited_once_with(participant)
+    assert redis.delete.await_args_list == [
+        call(f"participants:{chat_id}"),
+        call(f"chats:{current_user_id}"),
+        call(f"common_chats:{current_user_id}"),
+    ]
+    service.chat_pub.publish_participant_leave_from_chat.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_leave_chat_rejects_chat_owner() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(owner_id=current_user_id)
+    )
+    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    service.chat_pub.publish_participant_leave_from_chat = AsyncMock()
+
+    with pytest.raises(
+        BadRequestException,
+        match="Owner can't leave chat, make owner another user or delete chat",
+    ):
+        await service.leave_chat(chat_id, current_user_id)
+
+    uow.chat_participants.delete.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+    service.chat_pub.publish_participant_leave_from_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_leave_chat_rejects_user_who_is_not_a_participant() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(owner_id=uuid4())
+    )
+    service.helper.get_participant_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("User not participant in chat")
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.leave_chat(chat_id, current_user_id)
+
+    uow.chat_participants.delete.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_leave_chat_wraps_database_error_without_invalidating_caches_or_publishing() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(owner_id=uuid4())
+    )
+    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    uow.chat_participants.delete.side_effect = SQLAlchemyError("delete failed")
+    service.chat_pub.publish_participant_leave_from_chat = AsyncMock()
+
+    with pytest.raises(DatabaseException, match="Database error, pariticpant not removed"):
+        await service.leave_chat(chat_id, current_user_id)
+
+    redis.delete.assert_not_awaited()
+    service.chat_pub.publish_participant_leave_from_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_leave_chat_succeeds_when_event_publishing_fails() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(owner_id=uuid4())
+    )
+    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    service.chat_pub.publish_participant_leave_from_chat = AsyncMock(
+        side_effect=RuntimeError("Redis unavailable")
+    )
+
+    result = await service.leave_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "User successfully leaved from chat"}
+    uow.chat_participants.delete.assert_awaited_once_with(participant)
+    assert redis.delete.await_count == 3
+    service.chat_pub.publish_participant_leave_from_chat.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+
+
+@pytest.mark.asyncio
 async def test_get_participants_chat_uses_cache_and_attaches_live_online_status() -> None:
     service, redis, _, manager = make_chat_participant_service()
     chat_id = uuid4()
