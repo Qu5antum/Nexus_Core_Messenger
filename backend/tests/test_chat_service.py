@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.api.schemas.chat_schema import ChatCreate
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -38,6 +39,17 @@ def make_private_chat(chat_id=None) -> SimpleNamespace:
         title=None,
         chat_avatar_url=None,
         description=None,
+        owner_id=None,
+    )
+
+
+def make_group_chat(chat_id=None) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=chat_id or uuid4(),
+        is_group=True,
+        title="Study group",
+        chat_avatar_url=None,
+        description="Group for studying",
         owner_id=None,
     )
 
@@ -137,6 +149,103 @@ async def test_create_private_chat_returns_existing_private_chat_without_creatin
     uow.chats.get.assert_awaited_once_with(id=chat_id)
     uow.chats.create.assert_not_awaited()
     uow.chat_participants.create.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_group_chat_creates_group_adds_owner_and_invalidates_caches() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    chat = make_group_chat()
+    chat.owner_id = current_user_id
+    chat_create = ChatCreate(title="Study group", description="Group for studying")
+    uow.chats.create.return_value = chat
+
+    result = await service.create_group_chat(chat_create, current_user_id)
+
+    assert result.id == chat.id
+    assert result.is_group is True
+    assert result.title == "Study group"
+    assert result.description == "Group for studying"
+    uow.chats.create.assert_awaited_once_with(
+        is_group=True,
+        title="Study group",
+        description="Group for studying",
+        owner_id=current_user_id,
+    )
+    uow.chat_participants.create.assert_awaited_once_with(
+        chat_id=chat.id,
+        user_id=current_user_id,
+    )
+    assert redis.delete.await_args_list == [
+        call(f"chats:{current_user_id}"),
+        call(f"common_chats:{current_user_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_group_chat_saves_avatar_and_returns_its_key() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    chat = make_group_chat()
+    chat.owner_id = current_user_id
+    avatar_file = object()
+    uow.chats.create.return_value = chat
+    service.file_service.save_chat_avatar_file = AsyncMock(
+        return_value="chat_avatars/group.png"
+    )
+
+    result = await service.create_group_chat(
+        ChatCreate(title="Study group"),
+        current_user_id,
+        file=avatar_file,
+    )
+
+    assert result.id == chat.id
+    assert result.chat_avatar_url == "chat_avatars/group.png"
+    service.file_service.save_chat_avatar_file.assert_awaited_once_with(
+        chat_id=chat.id,
+        file=avatar_file,
+    )
+    uow.chat_participants.create.assert_awaited_once_with(
+        chat_id=chat.id,
+        user_id=current_user_id,
+    )
+    assert redis.delete.await_args_list == [
+        call(f"chats:{current_user_id}"),
+        call(f"common_chats:{current_user_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_group_chat_deletes_uploaded_avatar_when_database_operation_fails() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    chat = make_group_chat()
+    chat.owner_id = current_user_id
+    avatar_file = object()
+    uow.chats.create.return_value = chat
+    uow.chat_participants.create.side_effect = SQLAlchemyError(
+        "participant insert failed"
+    )
+    service.file_service.save_chat_avatar_file = AsyncMock(
+        return_value="chat_avatars/temporary.png"
+    )
+    service.file_service.delete_file = AsyncMock()
+
+    with pytest.raises(
+        DatabaseException,
+        match="Database error, chat not created",
+    ):
+        await service.create_group_chat(
+            ChatCreate(title="Study group"),
+            current_user_id,
+            file=avatar_file,
+        )
+
+    service.file_service.delete_file.assert_awaited_once_with(
+        file_key="chat_avatars/temporary.png"
+    )
     redis.delete.assert_not_awaited()
 
 
