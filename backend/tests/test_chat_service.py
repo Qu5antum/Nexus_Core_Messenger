@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.chat_schema import ChatCreate, ChatUpdate
+from src.api.schemas.chat_schema import ChatCreate, ChatResponse, ChatUpdate
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
@@ -25,11 +25,13 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chat_participants = MagicMock()
     uow.chat_participants.get_private_chat_of_two_user = AsyncMock()
     uow.chat_participants.get_user_ids_by_chat_id = AsyncMock()
+    uow.chat_participants.get_user_participant_in_chats = AsyncMock()
     uow.chat_participants.create = AsyncMock()
     uow.chats = MagicMock()
     uow.chats.get = AsyncMock()
     uow.chats.create = AsyncMock()
     uow.chats.get_chat_if_private_title_as_username = AsyncMock()
+    uow.chats.get_chats_by_ids = AsyncMock()
     uow.chats.update = AsyncMock()
     uow.chats.delete = AsyncMock()
 
@@ -162,6 +164,91 @@ async def test_get_chat_by_id_propagates_participant_access_denial_before_cache_
     redis.get.assert_not_awaited()
     redis.set.assert_not_awaited()
     service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_user_chats_returns_cached_chats_without_opening_uow() -> None:
+    service, redis, _ = make_chat_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    cache_key = f"chats:{current_user_id}"
+    redis.get.return_value = json.dumps(
+        [
+            {
+                "id": str(chat_id),
+                "is_group": True,
+                "title": "Study group",
+                "description": "Group for studying",
+            }
+        ]
+    )
+
+    result = await service.get_user_chats(current_user_id)
+
+    assert len(result) == 1
+    assert result[0].id == chat_id
+    assert result[0].title == "Study group"
+    redis.get.assert_awaited_once_with(cache_key)
+    redis.set.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_user_chats_loads_repository_results_and_caches_serialized_chats() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    cache_key = f"chats:{current_user_id}"
+    chat = make_group_chat(chat_id)
+    redis.get.return_value = None
+    uow.chat_participants.get_user_participant_in_chats.return_value = [
+        SimpleNamespace(chat_id=chat_id)
+    ]
+    uow.chats.get_chats_by_ids.return_value = [chat]
+
+    result = await service.get_user_chats(current_user_id)
+
+    assert len(result) == 1
+    assert result[0].id == chat_id
+    assert result[0].title == chat.title
+    uow.chat_participants.get_user_participant_in_chats.assert_awaited_once_with(
+        current_user_id
+    )
+    uow.chats.get_chats_by_ids.assert_awaited_once_with(
+        [chat_id],
+        current_user_id,
+    )
+    expected_serialized = json.dumps(
+        [ChatResponse.model_validate(chat).model_dump(mode="json")]
+    )
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        expected_serialized,
+        expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_user_chats_returns_and_caches_empty_list_when_user_has_no_chats() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    cache_key = f"chats:{current_user_id}"
+    redis.get.return_value = None
+    uow.chat_participants.get_user_participant_in_chats.return_value = []
+    uow.chats.get_chats_by_ids.return_value = []
+
+    result = await service.get_user_chats(current_user_id)
+
+    assert result == []
+    uow.chat_participants.get_user_participant_in_chats.assert_awaited_once_with(
+        current_user_id
+    )
+    uow.chats.get_chats_by_ids.assert_awaited_once_with([], current_user_id)
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        "[]",
+        expire_seconds=300,
+    )
 
 
 @pytest.mark.asyncio
