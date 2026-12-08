@@ -65,10 +65,6 @@ export default function Register() {
                 value={form.confirm_password} 
                 onChange={onChange} 
                 />
-                <select name="role" value={form.role} onChange={onChange}>
-                <option value="user">Пользователь</option>
-                <option value="admin">Администратор</option>
-                </select>
                 <button type="submit" disabled={loading}>
                 {loading ? 'Создание...' : 'Зарегистрироваться'}
                 </button>

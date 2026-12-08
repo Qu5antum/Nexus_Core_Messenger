@@ -1,12 +1,14 @@
 import './App.css'
-import { BrowserRouter, Routes, Route, Outlet } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Outlet, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './AuthContext'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Chat from './pages/Chat'
 import ChatsList from './pages/ChatsList'
-import RequireAuth from './RequireAuth'
+import RequireAuth from './components/RequireAuth'
 import UserProfile from './pages/UserProfile'
+import { GuestOnly } from './components/GuestOnly'
+import { Main } from './pages/Main'
 
 /* 1. Компонент двухколоночного каркаса (Sidebar + Контент чата) */
 function MainLayout() {
@@ -23,7 +25,6 @@ function MainLayout() {
             </div>
             <div className="user-info">
               <span className="user-name">{username || 'Гость'}</span>
-              <span className="user-status">в сети</span>
             </div>
           </div>
 
@@ -66,21 +67,61 @@ function App() {
       <AuthProvider>
         <div className="app">
           <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
             <Route
-              path="/profile"
-              element={<RequireAuth><UserProfile /></RequireAuth>}
-            />
-            <Route
-              path="/profile/:userId"
-              element={<RequireAuth><UserProfile /></RequireAuth>}
-            />
-
-            <Route path="/" element={<RequireAuth><MainLayout /></RequireAuth>}>
+              path="/"
+              element={
+                <RequireAuth>
+                  <MainLayout />
+                </RequireAuth>
+              }
+            >
               <Route index element={<EmptyChatWelcome />} />
               <Route path="chat/:chatId" element={<Chat />} />
             </Route>
+
+            <Route
+              path="/main"
+              element={
+                <GuestOnly>
+                  <Main />
+                </GuestOnly>
+              }
+            />
+            <Route
+              path="/login"
+              element={
+                <GuestOnly>
+                  <Login />
+                </GuestOnly>
+              }
+            />
+            <Route
+              path="/register"
+              element={
+                <GuestOnly>
+                  <Register />
+                </GuestOnly>
+              }
+            />
+
+            <Route
+              path="/profile"
+              element={
+                <RequireAuth>
+                  <UserProfile />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/profile/:userId"
+              element={
+                <RequireAuth>
+                  <UserProfile />
+                </RequireAuth>
+              }
+            />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
       </AuthProvider>
