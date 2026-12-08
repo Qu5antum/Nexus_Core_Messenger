@@ -26,6 +26,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.messages.get_message_with_sender = AsyncMock()
     uow.messages.get_message_with_chat_id_sender_id = AsyncMock()
     uow.messages.get_all_messages_by_chat_id = AsyncMock()
+    uow.messages.search_message = AsyncMock()
     uow.messages.update = AsyncMock()
     uow.messages.delete = AsyncMock()
     uow.message_attachments = MagicMock()
@@ -705,3 +706,80 @@ async def test_get_messages_in_chat_rejects_user_without_chat_membership() -> No
     )
     uow.messages.get_all_messages_by_chat_id.assert_not_awaited()
     redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_messages_returns_repository_results_after_access_checks() -> None:
+    service, redis, uow = make_message_service()
+    message_text = "needle"
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    messages = [
+        make_message_record(chat_id=chat_id, text="needle in first message"),
+        make_message_record(chat_id=chat_id, text="second needle result"),
+    ]
+    uow.messages.search_message.return_value = messages
+
+    result = await service.search_messages(message_text, chat_id, current_user_id)
+
+    assert result is messages
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.messages.search_message.assert_awaited_once_with(message_text, chat_id)
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_messages_returns_empty_list_when_no_matches_exist() -> None:
+    service, _, uow = make_message_service()
+    message_text = "no matching text"
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    uow.messages.search_message.return_value = []
+
+    result = await service.search_messages(message_text, chat_id, current_user_id)
+
+    assert result == []
+    uow.messages.search_message.assert_awaited_once_with(message_text, chat_id)
+
+
+@pytest.mark.asyncio
+async def test_search_messages_rejects_user_without_chat_membership() -> None:
+    service, redis, uow = make_message_service()
+    message_text = "needle"
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_participant_or_403.side_effect = AccessDeniedException(
+        "User not participant in chat"
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.search_messages(message_text, chat_id, current_user_id)
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.messages.search_message.assert_not_awaited()
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_messages_stops_when_chat_does_not_exist() -> None:
+    service, _, uow = make_message_service()
+    message_text = "needle"
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404.side_effect = NotFoundException("Chat not found")
+
+    with pytest.raises(NotFoundException, match="Chat not found"):
+        await service.search_messages(message_text, chat_id, current_user_id)
+
+    service.helper.get_participant_or_403.assert_not_awaited()
+    uow.messages.search_message.assert_not_awaited()
