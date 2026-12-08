@@ -34,7 +34,6 @@ def make_user_create(
 def make_service() -> tuple[AuthService, MagicMock, MagicMock]:
     uow = MagicMock()
     uow.__aenter__ = AsyncMock(return_value=uow)
-    # Returning False ensures exceptions raised inside the UoW are propagated.
     uow.__aexit__ = AsyncMock(return_value=False)
 
     uow.users = MagicMock()

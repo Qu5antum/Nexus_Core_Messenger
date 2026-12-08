@@ -23,15 +23,6 @@ async def get_user_service(
     return UserService(uow_factory=uow_factory, redis_service=redis_service)
 
 
-@user_route.get("/user", response_model=UserOut, status_code=200)
-async def get_user_by_phone_number(
-    phone_number: str,
-    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-    user_service: UserService = Depends(get_user_service)
-):
-    return await user_service.get_user_by_phone_number(phone_number=phone_number)
-
-
 @user_route.get("/user/profile", response_model=UserOut, status_code=200)
 async def get_current_user_profile(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),

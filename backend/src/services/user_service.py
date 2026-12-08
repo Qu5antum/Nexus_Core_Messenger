@@ -34,22 +34,6 @@ class UserService:
     def _get_user_profile_by_id_cache_key(current_user_id: UUID) -> str:
         return f"user:profile:{current_user_id}"
 
-    async def get_user_by_phone_number(self, phone_number: str) -> UserOut:
-        async with self.uow_factory() as uow:
-            user = await uow.users.get_user_by_phone_number(phone_number=phone_number)
-
-            if not user: 
-                logger.warning(
-                    "User not found by this number",
-                    extra={"phone_number": phone_number}
-                )
-
-                return NotFoundException("User not found")
-
-            logger.info("Successful response of user")
-
-        return user
-
     async def get_user_profile_by_id(self, user_id: UUID) -> UserOut:
         cache_key = self._get_user_by_id_cache_key(user_id)
 
