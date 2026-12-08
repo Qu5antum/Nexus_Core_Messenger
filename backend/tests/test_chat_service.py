@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.api.schemas.chat_schema import ChatCreate, ChatUpdate
+from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -28,6 +29,7 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chats.get = AsyncMock()
     uow.chats.create = AsyncMock()
     uow.chats.update = AsyncMock()
+    uow.chats.delete = AsyncMock()
 
     uow_factory = MagicMock(return_value=uow)
     service = ChatService(uow_factory=uow_factory, redis_service=redis)
@@ -265,6 +267,126 @@ async def test_create_group_chat_deletes_uploaded_avatar_when_database_operation
     service.file_service.delete_file.assert_awaited_once_with(
         file_key="chat_avatars/temporary.png"
     )
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_deletes_group_avatar_and_invalidates_participants_caches() -> None:
+    service, redis, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant_ids = [uuid4(), uuid4()]
+    chat = make_group_chat(chat_id)
+    chat.chat_avatar_url = "chat_avatars/group.png"
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_owner_or_403 = AsyncMock()
+    uow.chat_participants.get_user_ids_by_chat_id.return_value = participant_ids
+    service.file_service.delete_file = AsyncMock()
+
+    result = await service.delete_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "Chat successfully deleted"}
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_owner_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chat_participants.get_user_ids_by_chat_id.assert_awaited_once_with(chat_id)
+    uow.chats.delete.assert_awaited_once_with(chat)
+    service.file_service.delete_file.assert_awaited_once_with(
+        file_key="chat_avatars/group.png"
+    )
+    assert redis.delete.await_args_list == [
+        call(f"chat:{chat_id}:user:{participant_ids[0]}"),
+        call(f"chats:{participant_ids[0]}"),
+        call(f"common_chats:{participant_ids[0]}"),
+        call(f"chat:{chat_id}:user:{participant_ids[1]}"),
+        call(f"chats:{participant_ids[1]}"),
+        call(f"common_chats:{participant_ids[1]}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_skips_file_deletion_when_group_has_no_avatar() -> None:
+    service, redis, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant_id = uuid4()
+    chat = make_group_chat(chat_id)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_owner_or_403 = AsyncMock()
+    uow.chat_participants.get_user_ids_by_chat_id.return_value = [participant_id]
+    service.file_service.delete_file = AsyncMock()
+
+    result = await service.delete_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "Chat successfully deleted"}
+    service.file_service.delete_file.assert_not_awaited()
+    assert redis.delete.await_args_list == [
+        call(f"chat:{chat_id}:user:{participant_id}"),
+        call(f"chats:{participant_id}"),
+        call(f"common_chats:{participant_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_rejects_private_chat() -> None:
+    service, redis, _ = make_chat_service()
+    chat_id = uuid4()
+    private_chat = make_private_chat(chat_id)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=private_chat)
+    service.helper.get_owner_or_403 = AsyncMock()
+
+    with pytest.raises(BadRequestException, match="Chat is private"):
+        await service.delete_chat(chat_id, uuid4())
+
+    service.helper.get_owner_or_403.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_propagates_owner_permission_error() -> None:
+    service, redis, _ = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("Permission denied")
+    )
+
+    with pytest.raises(AccessDeniedException, match="Permission denied"):
+        await service.delete_chat(chat_id, current_user_id)
+
+    service.helper.get_owner_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    service.uow_factory.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_wraps_database_error_without_deleting_avatar_or_cache() -> None:
+    service, redis, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    chat = make_group_chat(chat_id)
+    chat.chat_avatar_url = "chat_avatars/group.png"
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_owner_or_403 = AsyncMock()
+    uow.chat_participants.get_user_ids_by_chat_id.return_value = [uuid4()]
+    uow.chats.delete.side_effect = SQLAlchemyError("delete failed")
+    service.file_service.delete_file = AsyncMock()
+
+    with pytest.raises(
+        DatabaseException,
+        match="Database error, chat not deleted",
+    ):
+        await service.delete_chat(chat_id, current_user_id)
+
+    uow.chats.delete.assert_awaited_once_with(chat)
+    service.file_service.delete_file.assert_not_awaited()
     redis.delete.assert_not_awaited()
 
 
