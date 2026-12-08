@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
@@ -45,6 +46,8 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chats.get_users_common_chat_by_user_ids = AsyncMock()
     uow.chats.update = AsyncMock()
     uow.chats.delete = AsyncMock()
+    uow.messages = MagicMock()
+    uow.messages.get_unread_messages_count_in_chat_of_user = AsyncMock()
 
     uow_factory = MagicMock(return_value=uow)
     service = ChatService(uow_factory=uow_factory, redis_service=redis)
@@ -542,6 +545,84 @@ async def test_mark_chat_as_read_wraps_database_error_and_does_not_publish() -> 
         await service.mark_chat_as_read(chat_id, current_user_id)
 
     service.chat_publisher.publish_chat_read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_unread_messages_count_without_last_read_at() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(last_read_at=None)
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    uow.messages.get_unread_messages_count_in_chat_of_user.return_value = 4
+
+    result = await service.get_unread_messages_count(chat_id, current_user_id)
+
+    assert result == 4
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.messages.get_unread_messages_count_in_chat_of_user.assert_awaited_once_with(
+        chat_id=chat_id,
+        sender_id=current_user_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_unread_messages_count_passes_last_read_at_to_repository() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    last_read_at = datetime(2025, 2, 3, 12, 30, tzinfo=timezone.utc)
+    participant = SimpleNamespace(last_read_at=last_read_at)
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    uow.messages.get_unread_messages_count_in_chat_of_user.return_value = 2
+
+    result = await service.get_unread_messages_count(chat_id, current_user_id)
+
+    assert result == 2
+    uow.messages.get_unread_messages_count_in_chat_of_user.assert_awaited_once_with(
+        chat_id=chat_id,
+        sender_id=current_user_id,
+        last_read_at=last_read_at,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_unread_messages_count_propagates_access_denial() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("User not participant in chat")
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.get_unread_messages_count(chat_id, current_user_id)
+
+    uow.messages.get_unread_messages_count_in_chat_of_user.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_unread_messages_count_propagates_missing_chat() -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        side_effect=NotFoundException("Chat not found")
+    )
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Chat not found"):
+        await service.get_unread_messages_count(chat_id, current_user_id)
+
+    service.helper.get_participant_or_403.assert_not_awaited()
+    uow.messages.get_unread_messages_count_in_chat_of_user.assert_not_awaited()
 
 
 @pytest.mark.asyncio
