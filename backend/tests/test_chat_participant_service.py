@@ -1,3 +1,5 @@
+import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
@@ -9,6 +11,7 @@ from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
+from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.services.chat_participant_service import ChatParticipantService
 
 
@@ -28,6 +31,7 @@ def make_chat_participant_service() -> tuple[
     uow.users.get_user_by_phone_number = AsyncMock()
     uow.chat_participants = MagicMock()
     uow.chat_participants.check_is_participant_in_chat = AsyncMock()
+    uow.chat_participants.get_participants = AsyncMock()
     uow.chat_participants.create = AsyncMock()
     uow.chat_participants.delete = AsyncMock()
 
@@ -49,6 +53,143 @@ def make_group_chat(chat_id=None) -> SimpleNamespace:
 
 def make_user(user_id=None) -> SimpleNamespace:
     return SimpleNamespace(id=user_id or uuid4())
+
+
+def make_participant_record(chat_id=None, user_id=None) -> SimpleNamespace:
+    chat_id = chat_id or uuid4()
+    user_id = user_id or uuid4()
+    created_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    user = SimpleNamespace(
+        id=user_id,
+        username="alice",
+        phone_number="+15550000001",
+        is_active=True,
+        description=None,
+        avatar_url=None,
+        last_seen_at=None,
+        is_online=False,
+        created_at=created_at,
+        updated_at=None,
+    )
+    return SimpleNamespace(
+        id=uuid4(),
+        chat_id=chat_id,
+        user_id=user_id,
+        joined_at=created_at,
+        last_read_at=None,
+        user=user,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_participants_chat_uses_cache_and_attaches_live_online_status() -> None:
+    service, redis, _, manager = make_chat_participant_service()
+    chat_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id)
+    cached_item = ChatParticipantResponse.model_validate(participant).model_dump(
+        mode="json"
+    )
+    redis.get.return_value = json.dumps([cached_item])
+    manager.is_online.return_value = True
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    result = await service.get_participants_chat(chat_id, uuid4())
+
+    assert len(result) == 1
+    assert result[0].chat_id == chat_id
+    assert result[0].user.id == participant.user_id
+    assert result[0].user.is_online is True
+    redis.get.assert_awaited_once_with(f"participants:{chat_id}")
+    service.helper.get_chat_or_404.assert_not_awaited()
+    service.helper.get_participant_or_403.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+    redis.set.assert_not_awaited()
+    manager.is_online.assert_called_once_with(participant.user_id)
+
+
+@pytest.mark.asyncio
+async def test_get_participants_chat_loads_authorized_participants_and_caches_them() -> None:
+    service, redis, uow, manager = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id)
+    redis.get.return_value = None
+    uow.chat_participants.get_participants.return_value = [participant]
+    manager.is_online.return_value = False
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+    expected_cached_data = json.dumps(
+        [
+            ChatParticipantResponse.model_validate(
+                participant,
+                from_attributes=True,
+            ).model_dump(mode="json")
+        ]
+    )
+
+    result = await service.get_participants_chat(chat_id, current_user_id)
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chat_participants.get_participants.assert_awaited_once_with(chat_id)
+    redis.set.assert_awaited_once_with(
+        f"participants:{chat_id}",
+        expected_cached_data,
+        expire_seconds=300,
+    )
+    assert len(result) == 1
+    assert result[0].user.id == participant.user_id
+    assert result[0].user.is_online is False
+    manager.is_online.assert_called_once_with(participant.user_id)
+
+
+@pytest.mark.asyncio
+async def test_get_participants_chat_rejects_user_without_chat_membership() -> None:
+    service, redis, _, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    redis.get.return_value = None
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("User not participant in chat")
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.get_participants_chat(chat_id, current_user_id)
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    service.uow_factory.assert_not_called()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_participants_chat_returns_and_caches_empty_list() -> None:
+    service, redis, uow, manager = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    redis.get.return_value = None
+    uow.chat_participants.get_participants.return_value = []
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    result = await service.get_participants_chat(chat_id, current_user_id)
+
+    assert result == []
+    uow.chat_participants.get_participants.assert_awaited_once_with(chat_id)
+    redis.set.assert_awaited_once_with(
+        f"participants:{chat_id}",
+        "[]",
+        expire_seconds=300,
+    )
+    manager.is_online.assert_not_called()
 
 
 @pytest.mark.asyncio
