@@ -6,7 +6,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.chat_schema import ChatCreate, ChatResponse, ChatUpdate
+from src.api.schemas.chat_schema import (
+    ChatCreate,
+    ChatResponse,
+    ChatUpdate,
+    CommonChatResponse,
+)
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
@@ -34,6 +39,7 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chats.get_chat_if_private_title_as_username = AsyncMock()
     uow.chats.change_private_chat_avatar = AsyncMock()
     uow.chats.get_chats_by_ids = AsyncMock()
+    uow.chats.get_users_common_chat_by_user_ids = AsyncMock()
     uow.chats.update = AsyncMock()
     uow.chats.delete = AsyncMock()
 
@@ -345,6 +351,113 @@ async def test_get_user_chats_returns_and_caches_empty_list_when_user_has_no_cha
         "[]",
         expire_seconds=300,
     )
+
+
+@pytest.mark.asyncio
+async def test_get_users_common_groups_returns_cached_groups() -> None:
+    service, redis, _ = make_chat_service()
+    user_id = uuid4()
+    current_user_id = uuid4()
+    cache_key = f"common_chats:{current_user_id}"
+    chat_id = uuid4()
+    redis.get.return_value = json.dumps(
+        [
+            {
+                "id": str(chat_id),
+                "title": "Shared group",
+                "chat_participants": [
+                    {"user": {"username": "alice"}},
+                    {"user": {"username": "bob"}},
+                ],
+            }
+        ]
+    )
+
+    result = await service.get_users_common_groups(user_id, current_user_id)
+
+    assert len(result) == 1
+    assert result[0].id == chat_id
+    assert result[0].title == "Shared group"
+    assert [item.user.username for item in result[0].chat_participants] == [
+        "alice",
+        "bob",
+    ]
+    redis.get.assert_awaited_once_with(cache_key)
+    redis.set.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_users_common_groups_loads_repository_results_and_caches_them() -> None:
+    service, redis, uow = make_chat_service()
+    user_id = uuid4()
+    current_user_id = uuid4()
+    cache_key = f"common_chats:{current_user_id}"
+    chat_id = uuid4()
+    chat = SimpleNamespace(
+        id=chat_id,
+        title="Shared group",
+        chat_participants=[
+            SimpleNamespace(user=SimpleNamespace(username="alice")),
+            SimpleNamespace(user=SimpleNamespace(username="bob")),
+        ],
+    )
+    redis.get.return_value = None
+    uow.chats.get_users_common_chat_by_user_ids.return_value = [chat]
+
+    result = await service.get_users_common_groups(user_id, current_user_id)
+
+    assert len(result) == 1
+    assert result[0].id == chat_id
+    assert result[0].title == "Shared group"
+    assert [item.user.username for item in result[0].chat_participants] == [
+        "alice",
+        "bob",
+    ]
+    uow.chats.get_users_common_chat_by_user_ids.assert_awaited_once_with(
+        user_id=user_id,
+        current_user_id=current_user_id,
+    )
+    expected_serialized = json.dumps(
+        [CommonChatResponse.model_validate(chat).model_dump(mode="json")]
+    )
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        expected_serialized,
+        expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_users_common_groups_returns_and_caches_empty_list() -> None:
+    service, redis, uow = make_chat_service()
+    user_id = uuid4()
+    current_user_id = uuid4()
+    cache_key = f"common_chats:{current_user_id}"
+    redis.get.return_value = None
+    uow.chats.get_users_common_chat_by_user_ids.return_value = []
+
+    result = await service.get_users_common_groups(user_id, current_user_id)
+
+    assert result == []
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        "[]",
+        expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_users_common_groups_rejects_request_for_current_user() -> None:
+    service, redis, _ = make_chat_service()
+    current_user_id = uuid4()
+
+    with pytest.raises(BadRequestException, match="User can't get own common groups"):
+        await service.get_users_common_groups(current_user_id, current_user_id)
+
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+    service.uow_factory.assert_not_called()
 
 
 @pytest.mark.asyncio
