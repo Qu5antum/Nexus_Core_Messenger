@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.api.schemas.user_schema import UserOut, UserUpdate
 from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.file_exception import FileNotFoundException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.user_service import UserService
 
@@ -173,6 +174,67 @@ async def test_get_current_user_profile_propagates_not_found_without_caching() -
     redis.get.assert_awaited_once_with(cache_key)
     service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id)
     redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_user_avatar_profile_returns_file_response_for_existing_avatar(
+    tmp_path,
+) -> None:
+    service, _ = make_user_service()
+    user = make_user()
+    avatar_path = tmp_path / "avatar.png"
+    avatar_path.write_bytes(b"fake image bytes")
+    user.avatar_url = str(avatar_path)
+    service.helper.get_user_obj_or_404 = AsyncMock(return_value=user)
+
+    result = await service.get_user_avatar_profile(user.id)
+
+    assert result.path == avatar_path
+    assert result.media_type == "image/*"
+    assert result.headers["cache-control"] == "no-store"
+    service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id=user.id)
+
+
+@pytest.mark.asyncio
+async def test_get_user_avatar_profile_raises_when_user_has_no_avatar() -> None:
+    service, _ = make_user_service()
+    user = make_user()
+    user.avatar_url = None
+    service.helper.get_user_obj_or_404 = AsyncMock(return_value=user)
+
+    with pytest.raises(FileNotFoundException, match="Avatar file not found"):
+        await service.get_user_avatar_profile(user.id)
+
+    service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id=user.id)
+
+
+@pytest.mark.asyncio
+async def test_get_user_avatar_profile_raises_when_avatar_file_does_not_exist(
+    tmp_path,
+) -> None:
+    service, _ = make_user_service()
+    user = make_user()
+    user.avatar_url = str(tmp_path / "missing-avatar.png")
+    service.helper.get_user_obj_or_404 = AsyncMock(return_value=user)
+
+    with pytest.raises(FileNotFoundException, match="Avatar file not found"):
+        await service.get_user_avatar_profile(user.id)
+
+    service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id=user.id)
+
+
+@pytest.mark.asyncio
+async def test_get_user_avatar_profile_propagates_user_not_found() -> None:
+    service, _ = make_user_service()
+    user_id = uuid4()
+    service.helper.get_user_obj_or_404 = AsyncMock(
+        side_effect=NotFoundException("User not found")
+    )
+
+    with pytest.raises(NotFoundException, match="User not found"):
+        await service.get_user_avatar_profile(user_id)
+
+    service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id=user_id)
 
 
 @pytest.mark.asyncio
