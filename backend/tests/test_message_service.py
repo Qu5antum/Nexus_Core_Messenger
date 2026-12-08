@@ -1,0 +1,267 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, call
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.exc import SQLAlchemyError
+
+from src.api.schemas.message_schema import MessageRequest, MessageResponse
+from src.database.models import MessageType
+from src.exception_handlers.access_denied_exception import AccessDeniedException
+from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.not_found_exception import NotFoundException
+from src.services.message_service import MessageService
+
+
+def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
+    redis = AsyncMock()
+    uow = MagicMock()
+    uow.__aenter__ = AsyncMock(return_value=uow)
+    uow.__aexit__ = AsyncMock(return_value=False)
+
+    uow.messages = MagicMock()
+    uow.messages.create = AsyncMock()
+    uow.messages.get_message_with_sender = AsyncMock()
+    uow.message_attachments = MagicMock()
+    uow.message_attachments.create = AsyncMock()
+    uow.chats = MagicMock()
+    uow.chats.get_chat_with_participants = AsyncMock()
+
+    uow_factory = MagicMock(return_value=uow)
+    service = MessageService(uow_factory=uow_factory, redis_service=redis)
+    service.helper.get_chat_or_404 = AsyncMock()
+    service.helper.get_participant_or_403 = AsyncMock()
+    return service, redis, uow
+
+
+def make_message_record(
+    chat_id=None,
+    sender_id=None,
+    message_id=None,
+    text="hello",
+    attachments=None,
+) -> SimpleNamespace:
+    chat_id = chat_id or uuid4()
+    sender_id = sender_id or uuid4()
+    sent_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    sender = SimpleNamespace(
+        id=sender_id,
+        username="alice",
+        phone_number="+15550000001",
+        is_active=True,
+        description=None,
+        avatar_url=None,
+        last_seen_at=None,
+        is_online=False,
+        created_at=sent_at,
+        updated_at=None,
+    )
+    return SimpleNamespace(
+        id=message_id or uuid4(),
+        chat_id=chat_id,
+        sender_id=sender_id,
+        text=text,
+        forwarded_from_message_id=None,
+        sent_at=sent_at,
+        edited_at=None,
+        sender=sender,
+        attachments=attachments or [],
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_message_creates_text_message_publishes_and_invalidates_chat_caches() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    new_message = SimpleNamespace(id=message_id)
+    message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+        text="Hello",
+    )
+    participant_user_ids = [uuid4(), sender_id]
+    chat = SimpleNamespace(
+        chat_participants=[
+            SimpleNamespace(user_id=user_id) for user_id in participant_user_ids
+        ]
+    )
+    uow.messages.create.return_value = new_message
+    uow.messages.get_message_with_sender.return_value = message
+    uow.chats.get_chat_with_participants.return_value = chat
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    result = await service.send_message(
+        chat_id,
+        sender_id,
+        MessageRequest(text="Hello"),
+    )
+
+    assert isinstance(result, MessageResponse)
+    assert result.id == message_id
+    assert result.text == "Hello"
+    uow.messages.create.assert_awaited_once_with(
+        text="Hello",
+        sender_id=sender_id,
+        chat_id=chat_id,
+        message_type=MessageType.TEXT,
+    )
+    uow.messages.get_message_with_sender.assert_awaited_once_with(message_id)
+    uow.message_attachments.create.assert_not_awaited()
+    service.chat_pub.publish_message_created.assert_awaited_once_with(
+        message=result
+    )
+    assert redis.delete.await_args_list == [
+        call(f"chat:{chat_id}:user:{user_id}:messages")
+        for user_id in participant_user_ids
+    ]
+
+
+@pytest.mark.asyncio
+async def test_send_message_saves_image_attachment_and_returns_message() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    upload = SimpleNamespace(filename="image.png", content_type="image/png")
+    file_key = "chat-files/image.png"
+    attachment_size = 128
+    attachment_id = uuid4()
+    new_message = SimpleNamespace(id=message_id)
+    message = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=message_id,
+        text="Photo",
+    )
+    chat = SimpleNamespace(chat_participants=[])
+    uow.messages.create.return_value = new_message
+    uow.messages.get_message_with_sender.return_value = message
+    uow.chats.get_chat_with_participants.return_value = chat
+    service.file_service.save_message_file = AsyncMock(
+        return_value=(file_key, attachment_size)
+    )
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    result = await service.send_message(
+        chat_id,
+        sender_id,
+        MessageRequest(text="Photo"),
+        file=upload,
+    )
+
+    assert result.id == message_id
+    uow.messages.create.assert_awaited_once_with(
+        text="Photo",
+        sender_id=sender_id,
+        chat_id=chat_id,
+        message_type=MessageType.IMAGE,
+    )
+    service.file_service.save_message_file.assert_awaited_once()
+    save_kwargs = service.file_service.save_message_file.await_args.kwargs
+    assert save_kwargs["chat_id"] == chat_id
+    assert save_kwargs["file"] is upload
+    assert save_kwargs["message_type"] == MessageType.IMAGE.value
+    assert save_kwargs["attachment_id"] == uow.message_attachments.create.await_args.kwargs[
+        "id"
+    ]
+    assert uow.message_attachments.create.await_args.kwargs == {
+        "id": save_kwargs["attachment_id"],
+        "message_id": message_id,
+        "file_name": "image.png",
+        "file_key": file_key,
+        "mime_type": "image/png",
+        "size": attachment_size,
+    }
+    assert redis.delete.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_send_message_rejects_when_message_and_file_are_both_missing() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    with pytest.raises(ValueError, match="Message must contain text or file"):
+        await service.send_message(chat_id, sender_id, None, file=None)
+
+    uow.messages.create.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+    service.chat_pub.publish_message_created.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_message_checks_chat_membership_before_creating_message() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    service.helper.get_participant_or_403.side_effect = AccessDeniedException(
+        "User not participant in chat"
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.send_message(
+            chat_id,
+            sender_id,
+            MessageRequest(text="Hello"),
+        )
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        sender_id,
+        chat_id,
+    )
+    uow.messages.create.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_message_raises_when_created_message_cannot_be_loaded() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    uow.messages.create.return_value = SimpleNamespace(id=message_id)
+    uow.messages.get_message_with_sender.return_value = None
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Created message not found"):
+        await service.send_message(
+            chat_id,
+            sender_id,
+            MessageRequest(text="Hello"),
+        )
+
+    uow.messages.create.assert_awaited_once()
+    service.chat_pub.publish_message_created.assert_not_awaited()
+    uow.chats.get_chat_with_participants.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_message_wraps_database_error_and_removes_saved_file() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    file_key = "chat-files/failed-upload.png"
+    upload = SimpleNamespace(filename="failed-upload.png", content_type="image/png")
+    uow.messages.create.return_value = SimpleNamespace(id=uuid4())
+    service.file_service.save_message_file = AsyncMock(return_value=(file_key, 256))
+    uow.message_attachments.create.side_effect = SQLAlchemyError("insert failed")
+    service.file_service.delete_file = AsyncMock()
+
+    with pytest.raises(DatabaseException, match="Message not added"):
+        await service.send_message(
+            chat_id,
+            sender_id,
+            MessageRequest(text=None),
+            file=upload,
+        )
+
+    service.file_service.delete_file.assert_awaited_once_with(file_key=file_key)
+    redis.delete.assert_not_awaited()
+    uow.chats.get_chat_with_participants.assert_not_awaited()
