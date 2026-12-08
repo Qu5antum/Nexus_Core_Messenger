@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
@@ -24,6 +25,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.messages.create = AsyncMock()
     uow.messages.get_message_with_sender = AsyncMock()
     uow.messages.get_message_with_chat_id_sender_id = AsyncMock()
+    uow.messages.get_all_messages_by_chat_id = AsyncMock()
     uow.messages.update = AsyncMock()
     uow.messages.delete = AsyncMock()
     uow.message_attachments = MagicMock()
@@ -584,3 +586,122 @@ async def test_delete_message_wraps_database_error_without_invalidating_caches()
     service.chat_pub.publish_message_deleted.assert_not_awaited()
     uow.chats.get_chat_with_participants.assert_not_awaited()
     redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_messages_in_chat_returns_cached_messages_without_database_access() -> None:
+    service, redis, _ = make_message_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    message = make_message_record(
+        chat_id=chat_id,
+        sender_id=uuid4(),
+        text="Cached message",
+    )
+    cached_item = MessageResponse.model_validate(message).model_dump(mode="json")
+    cache_key = f"chat:{chat_id}:user:{current_user_id}:messages"
+    redis.get.return_value = json.dumps([cached_item])
+
+    result = await service.get_messages_in_chat(current_user_id, chat_id)
+
+    assert len(result) == 1
+    assert result[0].id == message.id
+    assert result[0].text == "Cached message"
+    redis.get.assert_awaited_once_with(cache_key)
+    service.helper.get_chat_or_404.assert_not_awaited()
+    service.helper.get_participant_or_403.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_messages_in_chat_loads_authorized_messages_and_caches_them() -> None:
+    service, redis, uow = make_message_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    messages = [
+        make_message_record(
+            chat_id=chat_id,
+            sender_id=uuid4(),
+            text="First",
+        ),
+        make_message_record(
+            chat_id=chat_id,
+            sender_id=current_user_id,
+            text="Second",
+        ),
+    ]
+    cache_key = f"chat:{chat_id}:user:{current_user_id}:messages"
+    redis.get.return_value = None
+    uow.messages.get_all_messages_by_chat_id.return_value = messages
+    expected_cache = json.dumps(
+        [
+            MessageResponse.model_validate(message).model_dump(mode="json")
+            for message in messages
+        ]
+    )
+
+    result = await service.get_messages_in_chat(current_user_id, chat_id)
+
+    redis.get.assert_awaited_once_with(cache_key)
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.messages.get_all_messages_by_chat_id.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        expected_cache,
+        expire_seconds=300,
+    )
+    assert [item.id for item in result] == [item.id for item in messages]
+    assert [item.text for item in result] == ["First", "Second"]
+
+
+@pytest.mark.asyncio
+async def test_get_messages_in_chat_returns_and_caches_empty_list() -> None:
+    service, redis, uow = make_message_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    cache_key = f"chat:{chat_id}:user:{current_user_id}:messages"
+    redis.get.return_value = None
+    uow.messages.get_all_messages_by_chat_id.return_value = []
+
+    result = await service.get_messages_in_chat(current_user_id, chat_id)
+
+    assert result == []
+    uow.messages.get_all_messages_by_chat_id.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+    redis.set.assert_awaited_once_with(
+        cache_key,
+        "[]",
+        expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_messages_in_chat_rejects_user_without_chat_membership() -> None:
+    service, redis, uow = make_message_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    redis.get.return_value = None
+    service.helper.get_participant_or_403.side_effect = AccessDeniedException(
+        "User not participant in chat"
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.get_messages_in_chat(current_user_id, chat_id)
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.messages.get_all_messages_by_chat_id.assert_not_awaited()
+    redis.set.assert_not_awaited()
