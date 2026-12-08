@@ -10,6 +10,7 @@ from src.api.schemas.chat_schema import ChatCreate, ChatResponse, ChatUpdate
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
+from src.exception_handlers.file_exception import FileNotFoundException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.chat_service import ChatService
 
@@ -31,6 +32,7 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chats.get = AsyncMock()
     uow.chats.create = AsyncMock()
     uow.chats.get_chat_if_private_title_as_username = AsyncMock()
+    uow.chats.change_private_chat_avatar = AsyncMock()
     uow.chats.get_chats_by_ids = AsyncMock()
     uow.chats.update = AsyncMock()
     uow.chats.delete = AsyncMock()
@@ -60,6 +62,100 @@ def make_group_chat(chat_id=None) -> SimpleNamespace:
         description="Group for studying",
         owner_id=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_get_chat_avatar_image_returns_existing_group_avatar(tmp_path) -> None:
+    service, _, _ = make_chat_service()
+    chat_id = uuid4()
+    user_id = uuid4()
+    avatar_path = tmp_path / "group.png"
+    avatar_path.write_bytes(b"image bytes")
+    chat = make_group_chat(chat_id)
+    chat.chat_avatar_url = str(avatar_path)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    result = await service.get_chat_avatar_image(chat_id, user_id)
+
+    assert result.path == avatar_path
+    assert result.media_type == "image/*"
+    assert result.headers["cache-control"] == "no-store"
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(user_id, chat_id)
+    service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_chat_avatar_image_resolves_private_chat_avatar_for_user(tmp_path) -> None:
+    service, _, uow = make_chat_service()
+    chat_id = uuid4()
+    user_id = uuid4()
+    avatar_path = tmp_path / "private-chat.png"
+    avatar_path.write_bytes(b"image bytes")
+    chat = make_private_chat(chat_id)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_participant_or_403 = AsyncMock()
+    uow.chats.change_private_chat_avatar.return_value = SimpleNamespace(
+        chat_avatar_url=str(avatar_path)
+    )
+
+    result = await service.get_chat_avatar_image(chat_id, user_id)
+
+    assert result.path == avatar_path
+    uow.chats.change_private_chat_avatar.assert_awaited_once_with(
+        chat_id=chat_id,
+        current_user_id=user_id,
+    )
+    service.helper.get_participant_or_403.assert_awaited_once_with(user_id, chat_id)
+
+
+@pytest.mark.asyncio
+async def test_get_chat_avatar_image_raises_when_avatar_is_not_set() -> None:
+    service, _, _ = make_chat_service()
+    chat_id = uuid4()
+    user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=make_group_chat(chat_id)
+    )
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    with pytest.raises(FileNotFoundException, match="Avatar file not found"):
+        await service.get_chat_avatar_image(chat_id, user_id)
+
+    service.uow_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_chat_avatar_image_raises_when_avatar_file_is_missing(tmp_path) -> None:
+    service, _, _ = make_chat_service()
+    chat_id = uuid4()
+    user_id = uuid4()
+    chat = make_group_chat(chat_id)
+    chat.chat_avatar_url = str(tmp_path / "missing.png")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    with pytest.raises(FileNotFoundException, match="Avatar file not found"):
+        await service.get_chat_avatar_image(chat_id, user_id)
+
+
+@pytest.mark.asyncio
+async def test_get_chat_avatar_image_checks_membership_before_resolving_avatar() -> None:
+    service, _, _ = make_chat_service()
+    chat_id = uuid4()
+    user_id = uuid4()
+    chat = make_private_chat(chat_id)
+    chat.chat_avatar_url = "private-avatar.png"
+    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
+    service.helper.get_participant_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("User not participant in chat")
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.get_chat_avatar_image(chat_id, user_id)
+
+    service.uow_factory.assert_not_called()
 
 
 @pytest.mark.asyncio
