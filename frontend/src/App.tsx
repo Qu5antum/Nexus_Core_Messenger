@@ -27,16 +27,11 @@ function MainLayout() {
               <span className="user-name">{username || 'Гость'}</span>
             </div>
           </div>
-
-          <div className="sidebar-actions">
-            <button className="btn-icon" title="Выйти" onClick={logout}>
-              Выйти
-            </button>
-          </div>
+          <div id="sidebar-menu-slot" className="sidebar-menu-slot" />
         </header>
 
         {/* Компонент с поиском, созданием и списком чатов */}
-        <ChatsList />
+        <ChatsList onLogout={logout} />
       </aside>
 
       {/* Правая колонка: Окно выбранного чата или Заглушка */}

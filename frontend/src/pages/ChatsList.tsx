@@ -6,6 +6,7 @@ import {
 import type {
     ChangeEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import {
     Link,
     useNavigate,
@@ -41,11 +42,16 @@ type ChatUpdate = {
     file?: File | null
 }
 
-export default function ChatsList() {
+type ChatsListProps = {
+    onLogout: () => void
+}
+
+export default function ChatsList({ onLogout }: ChatsListProps) {
     const [chats, setChats] = useState<Chat[]>([])
     const [searchQuery, setSearchQuery] = useState('')
     const [title, setTitle] = useState('')
     const [phone, setPhone] = useState('')
+    const [createMode, setCreateMode] = useState<'group' | 'private' | null>(null)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [editingChatId, setEditingChatId] = useState<string | null>(null)
@@ -60,6 +66,8 @@ export default function ChatsList() {
     const { chatId } = useParams()
 
     const currentUserId = localStorage.getItem('user_id') || ''
+    const createMenuRef = useRef<HTMLDetailsElement>(null)
+    const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
 
     const avatarUrlsRef = useRef<Set<string>>(new Set())
     const reloadChatsRef = useRef<() => Promise<void>>(async () => {})
@@ -68,6 +76,27 @@ export default function ChatsList() {
     useEffect(() => {
         activeChatIdRef.current = chatId
     }, [chatId])
+
+    useEffect(() => {
+        setMenuAnchor(document.getElementById('sidebar-menu-slot'))
+    }, [])
+
+    useEffect(() => {
+        const closeCreateMenu = (event: PointerEvent) => {
+            if (
+                createMenuRef.current &&
+                !createMenuRef.current.contains(event.target as Node)
+            ) {
+                createMenuRef.current.open = false
+                setCreateMode(null)
+            }
+        }
+
+        document.addEventListener('pointerdown', closeCreateMenu)
+        return () => {
+            document.removeEventListener('pointerdown', closeCreateMenu)
+        }
+    }, [])
 
     const revokeAvatarUrl = (url?: string | null) => {
         if (url && url.startsWith('blob:')) {
@@ -296,6 +325,10 @@ export default function ChatsList() {
                 title: groupTitle,
             })
             setTitle('')
+            setCreateMode(null)
+            if (createMenuRef.current) {
+                createMenuRef.current.open = false
+            }
             const newChat = await loadChatAvatar(response)
             setChats((prev) => [
                 {
@@ -330,6 +363,10 @@ export default function ChatsList() {
             setError(null)
             const response = await createPrivateChat(userPhone)
             setPhone('')
+            setCreateMode(null)
+            if (createMenuRef.current) {
+                createMenuRef.current.open = false
+            }
             const newChat = await loadChatAvatar(response)
             setChats((prev) => [
                 {
@@ -556,116 +593,68 @@ export default function ChatsList() {
                 </Link>
             </div>
             <div className="sidebar-search">
-                <div className="search-input-wrapper">
-                    <span className="search-icon">🔍</span>
-                    <input
-                        type="text"
-                        placeholder="Поиск чатов..."
-                        value={searchQuery}
-                        onChange={(e) =>
-                            setSearchQuery(e.target.value)
-                        }
-                    />
-                </div>
-            </div>
-            <div
-                style={{
-                    padding: '10px 14px',
-                    borderBottom:
-                        '1px solid var(--border-color)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px',
-                }}
-            >
-                <div
-                    className="search-input-wrapper"
-                    style={{
-                        gap: '6px',
-                    }}
-                >
-                    <input
-                        type="text"
-                        placeholder="Название группы"
-                        value={title}
-                        onChange={(e) =>
-                            setTitle(e.target.value)
-                        }
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                                createGroup()
-                            }
-                        }}
-                        style={{
-                            paddingLeft: '10px',
-                        }}
-                    />
-                    <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={createGroup}
-                        disabled={
-                            loading ||
-                            !title.trim()
-                        }
-                        style={{
-                            padding: '6px 12px',
-                            fontSize: '0.8rem',
-                        }}
-                    >
-                        + Группа
-                    </button>
-                </div>
-                <div
-                    className="search-input-wrapper"
-                    style={{
-                        gap: '6px',
-                    }}
-                >
-                    <input
-                        type="text"
-                        placeholder="Телефон пользователя"
-                        value={phone}
-                        onChange={(e) =>
-                            setPhone(e.target.value)
-                        }
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                                createPrivate()
-                            }
-                        }}
-                        style={{
-                            paddingLeft: '10px',
-                        }}
-                    />
-                    <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={createPrivate}
-                        disabled={
-                            loading ||
-                            !phone.trim()
-                        }
-                        style={{
-                            padding: '6px 12px',
-                            fontSize: '0.8rem',
-                        }}
-                    >
-                        + Чат
-                    </button>
-                </div>
-                {error && (
-                    <div
-                        style={{
-                            color: 'var(--danger)',
-                            fontSize: '0.8rem',
-                            marginTop: '4px',
-                        }}
-                    >
-                        {error}
+                <div className="chats-search-row">
+                    <div className="search-input-wrapper">
+                        <span className="search-icon">🔍</span>
+                        <input
+                            type="text"
+                            placeholder="Поиск чатов..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                        />
                     </div>
-                )}
+                </div>
             </div>
+            {menuAnchor && createPortal(
+                <details
+                    className="create-chat-menu"
+                    ref={createMenuRef}
+                    onToggle={(event) => {
+                        if (!event.currentTarget.open) setCreateMode(null)
+                    }}
+                >
+                    <summary
+                        className="menu-trigger"
+                        aria-label="Меню действий"
+                        title="Меню действий"
+                    >
+                        ⋮
+                    </summary>
+                    <div className="create-chat-popover">
+                        <div className="create-menu-actions">
+                            <button type="button" className="menu-item" onClick={() => { setError(null); setCreateMode(createMode === 'group' ? null : 'group') }}>
+                                Новая группа
+                            </button>
+                            <button type="button" className="menu-item" onClick={() => { setError(null); setCreateMode(createMode === 'private' ? null : 'private') }}>
+                                Личный чат
+                            </button>
+                            <button type="button" className="menu-item menu-item-danger" onClick={onLogout}>
+                                Выйти
+                            </button>
+                        </div>
+                        {createMode === 'group' && (
+                            <div className="create-chat-section">
+                                <strong>Новая группа</strong>
+                                <div className="create-chat-form">
+                                    <input type="text" placeholder="Название группы" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createGroup() }} />
+                                    <button type="button" onClick={createGroup} disabled={loading || !title.trim()}>Создать</button>
+                                </div>
+                            </div>
+                        )}
+                        {createMode === 'private' && (
+                            <div className="create-chat-section">
+                                <strong>Личный чат</strong>
+                                <div className="create-chat-form">
+                                    <input type="tel" placeholder="Телефон пользователя" value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createPrivate() }} />
+                                    <button type="button" onClick={createPrivate} disabled={loading || !phone.trim()}>Создать</button>
+                                </div>
+                            </div>
+                        )}
+                        {error && <div className="create-chat-error">{error}</div>}
+                    </div>
+                </details>,
+                menuAnchor
+            )}
             <div className="chats-list">
                 {loading && chats.length === 0 ? (
                     <div
