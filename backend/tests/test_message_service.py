@@ -7,7 +7,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate
+from src.api.schemas.message_schema import (
+    MessageRequest,
+    MessageResponse,
+    MessageUpdate,
+    MessagesPaginatedRequest,
+)
 from src.database.models import MessageType
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.db_exception import DatabaseException
@@ -127,7 +132,7 @@ async def test_send_message_creates_text_message_publishes_and_invalidates_chat_
         message=result
     )
     assert redis.delete.await_args_list == [
-        call(f"chat:{chat_id}:user:{user_id}:messages")
+        call(service._get_messages_by_chat_cache_key(user_id, chat_id))
         for user_id in participant_user_ids
     ]
 
@@ -332,7 +337,7 @@ async def test_edit_message_updates_message_publishes_event_and_invalidates_cach
     service.chat_pub.publish_message_updated.assert_awaited_once_with(message=result)
     assert redis.delete.await_args_list == [
         *[
-            call(f"chat:{chat_id}:user:{user_id}:messages")
+            call(service._get_messages_by_chat_cache_key(user_id, chat_id))
             for user_id in participant_user_ids
         ],
         call(f"message:{message_id}"),
@@ -496,7 +501,7 @@ async def test_delete_message_deletes_message_file_publishes_event_and_invalidat
     service.file_service.delete_file.assert_awaited_once_with(file_key=file_key)
     assert redis.delete.await_args_list == [
         *[
-            call(f"chat:{chat_id}:user:{user_id}:messages")
+            call(service._get_messages_by_chat_cache_key(user_id, chat_id))
             for user_id in participant_user_ids
         ],
         call(f"message:{message_id}"),
@@ -594,24 +599,34 @@ async def test_delete_message_wraps_database_error_without_invalidating_caches()
 
 
 @pytest.mark.asyncio
-async def test_get_messages_in_chat_returns_cached_messages_without_database_access() -> None:
+async def test_get_messages_in_chat_returns_cached_cursor_page_without_database_access() -> None:
     service, redis, _ = make_message_service()
     current_user_id = uuid4()
     chat_id = uuid4()
+    before_sent_at = datetime(2025, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+    before_id = uuid4()
+    request = MessagesPaginatedRequest(
+        limit=25,
+        before_sent_at=before_sent_at,
+        before_id=before_id,
+    )
     message = make_message_record(
         chat_id=chat_id,
         sender_id=uuid4(),
-        text="Cached message",
+        text="Cached older message",
     )
     cached_item = MessageResponse.model_validate(message).model_dump(mode="json")
-    cache_key = f"chat:{chat_id}:user:{current_user_id}:messages"
+    cache_key = (
+        f"chat:{chat_id}:user:{current_user_id}:messages:limit:25:"
+        f"before_ts:{before_sent_at.isoformat()}:before_id:{before_id}"
+    )
     redis.get.return_value = json.dumps([cached_item])
 
-    result = await service.get_messages_in_chat(current_user_id, chat_id)
+    result = await service.get_messages_in_chat(current_user_id, chat_id, request)
 
     assert len(result) == 1
     assert result[0].id == message.id
-    assert result[0].text == "Cached message"
+    assert result[0].text == "Cached older message"
     redis.get.assert_awaited_once_with(cache_key)
     service.helper.get_chat_or_404.assert_not_awaited()
     service.helper.get_participant_or_403.assert_not_awaited()
@@ -620,23 +635,25 @@ async def test_get_messages_in_chat_returns_cached_messages_without_database_acc
 
 
 @pytest.mark.asyncio
-async def test_get_messages_in_chat_loads_authorized_messages_and_caches_them() -> None:
+async def test_get_messages_in_chat_passes_cursor_to_repository_and_caches_page() -> None:
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     chat_id = uuid4()
+    before_sent_at = datetime(2025, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+    before_id = uuid4()
+    request = MessagesPaginatedRequest(
+        limit=17,
+        before_sent_at=before_sent_at,
+        before_id=before_id,
+    )
     messages = [
-        make_message_record(
-            chat_id=chat_id,
-            sender_id=uuid4(),
-            text="First",
-        ),
-        make_message_record(
-            chat_id=chat_id,
-            sender_id=current_user_id,
-            text="Second",
-        ),
+        make_message_record(chat_id=chat_id, text="Older page first"),
+        make_message_record(chat_id=chat_id, text="Older page second"),
     ]
-    cache_key = f"chat:{chat_id}:user:{current_user_id}:messages"
+    cache_key = (
+        f"chat:{chat_id}:user:{current_user_id}:messages:limit:17:"
+        f"before_ts:{before_sent_at.isoformat()}:before_id:{before_id}"
+    )
     redis.get.return_value = None
     uow.messages.get_all_messages_by_chat_id.return_value = messages
     expected_cache = json.dumps(
@@ -646,7 +663,7 @@ async def test_get_messages_in_chat_loads_authorized_messages_and_caches_them() 
         ]
     )
 
-    result = await service.get_messages_in_chat(current_user_id, chat_id)
+    result = await service.get_messages_in_chat(current_user_id, chat_id, request)
 
     redis.get.assert_awaited_once_with(cache_key)
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
@@ -657,6 +674,9 @@ async def test_get_messages_in_chat_loads_authorized_messages_and_caches_them() 
     uow.messages.get_all_messages_by_chat_id.assert_awaited_once_with(
         chat_id,
         current_user_id,
+        17,
+        before_sent_at,
+        before_id,
     )
     redis.set.assert_awaited_once_with(
         cache_key,
@@ -664,24 +684,34 @@ async def test_get_messages_in_chat_loads_authorized_messages_and_caches_them() 
         expire_seconds=300,
     )
     assert [item.id for item in result] == [item.id for item in messages]
-    assert [item.text for item in result] == ["First", "Second"]
+    assert [item.text for item in result] == [
+        "Older page first",
+        "Older page second",
+    ]
 
 
 @pytest.mark.asyncio
-async def test_get_messages_in_chat_returns_and_caches_empty_list() -> None:
+async def test_get_messages_in_chat_uses_latest_page_defaults_and_caches_empty_list() -> None:
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     chat_id = uuid4()
-    cache_key = f"chat:{chat_id}:user:{current_user_id}:messages"
+    request = MessagesPaginatedRequest()
+    cache_key = (
+        f"chat:{chat_id}:user:{current_user_id}:messages:limit:50:"
+        "before_ts:latest:before_id:none"
+    )
     redis.get.return_value = None
     uow.messages.get_all_messages_by_chat_id.return_value = []
 
-    result = await service.get_messages_in_chat(current_user_id, chat_id)
+    result = await service.get_messages_in_chat(current_user_id, chat_id, request)
 
     assert result == []
     uow.messages.get_all_messages_by_chat_id.assert_awaited_once_with(
         chat_id,
         current_user_id,
+        50,
+        None,
+        None,
     )
     redis.set.assert_awaited_once_with(
         cache_key,
@@ -695,19 +725,38 @@ async def test_get_messages_in_chat_rejects_user_without_chat_membership() -> No
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     chat_id = uuid4()
+    request = MessagesPaginatedRequest(limit=10, before_sent_at=datetime.now(timezone.utc))
     redis.get.return_value = None
     service.helper.get_participant_or_403.side_effect = AccessDeniedException(
         "User not participant in chat"
     )
 
     with pytest.raises(AccessDeniedException, match="User not participant in chat"):
-        await service.get_messages_in_chat(current_user_id, chat_id)
+        await service.get_messages_in_chat(current_user_id, chat_id, request)
 
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
     service.helper.get_participant_or_403.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
+    uow.messages.get_all_messages_by_chat_id.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_messages_in_chat_stops_when_chat_does_not_exist() -> None:
+    service, redis, uow = make_message_service()
+    current_user_id = uuid4()
+    chat_id = uuid4()
+    request = MessagesPaginatedRequest(limit=20)
+    redis.get.return_value = None
+    service.helper.get_chat_or_404.side_effect = NotFoundException("Chat not found")
+
+    with pytest.raises(NotFoundException, match="Chat not found"):
+        await service.get_messages_in_chat(current_user_id, chat_id, request)
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_not_awaited()
     uow.messages.get_all_messages_by_chat_id.assert_not_awaited()
     redis.set.assert_not_awaited()
 
@@ -854,9 +903,7 @@ async def test_forward_message_copies_message_and_attachments_and_invalidates_ta
         assert copied_attachment.mime_type == attachment.mime_type
         assert copied_attachment.size == attachment.size
     expected_cache_deletions = [
-        call(
-            f"chat:{chat.id}:user:{participant.user_id}:messages"
-        )
+        call(service._get_messages_by_chat_cache_key(participant.user_id, chat.id))
         for chat in target_chats
         for participant in chat.chat_participants
     ]
