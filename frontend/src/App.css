@@ -49,3 +49,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .participant-search .participant-search-clear{padding-inline:7px;color:#69788e}
 .participant-search-message{padding:9px 7px;color:#8290a3;font-size:.78rem;text-align:center;overflow-wrap:anywhere}
 .participant-search-message.error{color:#a52e42}
+
+
+/* Older-message pagination status. */
+.older-messages-status{align-self:center;flex:0 0 auto;margin:0 0 2px;padding:6px 11px;border:1px solid #e1eaf6;border-radius:999px;background:rgba(255,255,255,.9);color:#7a899e;font-size:.72rem;line-height:1.2;text-align:center}

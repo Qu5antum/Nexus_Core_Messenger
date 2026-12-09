@@ -4,8 +4,25 @@ interface ForwardMessageRequest {
   chat_ids: string[]; 
 }
 
-export const getMessages = (chatId: string) =>
-    api.get(`/api/chat/${chatId}/messages`).then((r) => r.data)
+export type GetMessagesParams = {
+    limit?: number
+    beforeSentAt?: string
+    beforeId?: string
+}
+
+export const getMessages = (
+    chatId: string,
+    params: GetMessagesParams = {}
+) =>
+    api.get(`/api/chat/${chatId}/messages`, {
+        params: {
+            limit: params.limit ?? 50,
+            ...(params.beforeSentAt
+                ? { before_sent_at: params.beforeSentAt }
+                : {}),
+            ...(params.beforeId ? { before_id: params.beforeId } : {}),
+        },
+    }).then((r) => r.data)
 
 export const sendMessage = (
     chatId: string,

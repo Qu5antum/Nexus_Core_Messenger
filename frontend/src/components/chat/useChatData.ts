@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react'
 import {
     addParticipant,
     getChat,
@@ -19,6 +25,8 @@ import {
     getParticipantUserId,
 } from './chat.utils'
 
+const MESSAGE_PAGE_SIZE = 50
+
 type UseChatDataOptions = {
     chatId: string
     scrollToBottom: (smooth?: boolean) => void
@@ -31,6 +39,8 @@ export function useChatData({
     navigate,
 }: UseChatDataOptions) {
     const [messages, setMessages] = useState<Message[]>([])
+    const [hasMoreMessages, setHasMoreMessages] = useState(true)
+    const [isLoadingMore, setIsLoadingMore] = useState(false)
     const [chat, setChat] = useState<ChatInfo | null>(null)
     const [participants, setParticipants] = useState<Participant[]>([])
     const [loading, setLoading] = useState(false)
@@ -41,6 +51,33 @@ export function useChatData({
     const [userAvatarUrls, setUserAvatarUrls] = useState<
         Record<string, string>
     >({})
+
+    const messagesListRef = useRef<HTMLDivElement | null>(null)
+    const activeChatIdRef = useRef(chatId)
+    activeChatIdRef.current = chatId
+    const hasMoreMessagesRef = useRef(true)
+    const loadingMoreRef = useRef(false)
+    const paginationRequestIdRef = useRef(0)
+    const pendingScrollAdjustmentRef = useRef<{
+        scrollHeight: number
+        scrollTop: number
+    } | null>(null)
+
+    useLayoutEffect(() => {
+        const adjustment = pendingScrollAdjustmentRef.current
+        const container = messagesListRef.current
+        if (!adjustment || !container) {
+            return
+        }
+
+        const previousScrollBehavior = container.style.scrollBehavior
+        container.style.scrollBehavior = 'auto'
+        container.scrollTop =
+            adjustment.scrollTop +
+            (container.scrollHeight - adjustment.scrollHeight)
+        container.style.scrollBehavior = previousScrollBehavior
+        pendingScrollAdjustmentRef.current = null
+    }, [messages])
 
     const scrollToBottomRef = useRef(scrollToBottom)
     useEffect(() => {
@@ -75,6 +112,14 @@ export function useChatData({
             return
         }
 
+        paginationRequestIdRef.current += 1
+        loadingMoreRef.current = false
+        hasMoreMessagesRef.current = true
+        pendingScrollAdjustmentRef.current = null
+        setMessages([])
+        setHasMoreMessages(true)
+        setIsLoadingMore(false)
+
         let cancelled = false
         const loadData = async () => {
             try {
@@ -88,7 +133,7 @@ export function useChatData({
                 const [chatInfo, loadedMessages, loadedParticipants] =
                     await Promise.all([
                         getChat(chatId),
-                        getMessages(chatId),
+                        getMessages(chatId, { limit: MESSAGE_PAGE_SIZE }),
                         getParticipants(chatId),
                     ])
 
@@ -98,6 +143,9 @@ export function useChatData({
 
                 setChat(chatInfo)
                 setMessages(loadedMessages)
+                hasMoreMessagesRef.current =
+                    loadedMessages.length >= MESSAGE_PAGE_SIZE
+                setHasMoreMessages(hasMoreMessagesRef.current)
                 applyParticipants(loadedParticipants)
 
                 window.setTimeout(() => {
@@ -122,6 +170,92 @@ export function useChatData({
             cancelled = true
         }
     }, [chatId, applyParticipants])
+
+    const loadOlderMessages = useCallback(async () => {
+        const oldestMessage = messages[0]
+        if (
+            !chatId ||
+            !oldestMessage ||
+            !hasMoreMessagesRef.current ||
+            loadingMoreRef.current
+        ) {
+            return
+        }
+
+        const requestChatId = chatId
+        const requestId = ++paginationRequestIdRef.current
+        const container = messagesListRef.current
+        const previousScroll = container
+            ? {
+                  scrollHeight: container.scrollHeight,
+                  scrollTop: container.scrollTop,
+              }
+            : null
+
+        loadingMoreRef.current = true
+        setIsLoadingMore(true)
+        try {
+            const olderMessages = await getMessages(requestChatId, {
+                limit: MESSAGE_PAGE_SIZE,
+                beforeSentAt: oldestMessage.sent_at,
+                beforeId: oldestMessage.id,
+            }) as Message[]
+
+            if (
+                activeChatIdRef.current !== requestChatId ||
+                paginationRequestIdRef.current !== requestId
+            ) {
+                return
+            }
+
+            hasMoreMessagesRef.current =
+                olderMessages.length >= MESSAGE_PAGE_SIZE
+            setHasMoreMessages(hasMoreMessagesRef.current)
+
+            const existingIds = new Set(messages.map(message => message.id))
+            const uniqueOlderMessages = olderMessages.filter(
+                message => !existingIds.has(message.id)
+            )
+            if (uniqueOlderMessages.length > 0) {
+                if (previousScroll) {
+                    pendingScrollAdjustmentRef.current = previousScroll
+                }
+                setMessages(previous => {
+                    const currentIds = new Set(
+                        previous.map(message => message.id)
+                    )
+                    const notYetLoaded = uniqueOlderMessages.filter(
+                        message => !currentIds.has(message.id)
+                    )
+                    return notYetLoaded.length > 0
+                        ? [...notYetLoaded, ...previous]
+                        : previous
+                })
+            }
+        } catch (cause) {
+            if (activeChatIdRef.current === requestChatId) {
+                console.error(cause)
+                setError(errorMessage(cause))
+            }
+        } finally {
+            if (paginationRequestIdRef.current === requestId) {
+                loadingMoreRef.current = false
+                setIsLoadingMore(false)
+            }
+        }
+    }, [chatId, messages])
+
+    const handleMessagesScroll = useCallback(() => {
+        const container = messagesListRef.current
+        if (
+            container &&
+            container.scrollTop <= 80 &&
+            hasMoreMessagesRef.current &&
+            !loadingMoreRef.current
+        ) {
+            void loadOlderMessages()
+        }
+    }, [loadOlderMessages])
 
     useEffect(() => {
         if (participants.length === 0) {
@@ -265,6 +399,10 @@ export function useChatData({
     return {
         messages,
         setMessages,
+        messagesListRef,
+        hasMoreMessages,
+        isLoadingMore,
+        handleMessagesScroll,
         chat,
         participants,
         setParticipants,

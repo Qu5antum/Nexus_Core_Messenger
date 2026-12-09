@@ -15,8 +15,12 @@ type ChatMessagesProps = {
     isSearching: boolean
     isGroupChat: boolean
     loading: boolean
+    isLoadingMore: boolean
+    hasMoreMessages: boolean
     participants: Participant[]
     messagesEndRef: RefObject<HTMLDivElement | null>
+    messagesListRef: RefObject<HTMLDivElement | null>
+    onMessagesScroll: () => void
     attachmentUrls: Record<string, string>
     editingMessageId: string | null
     editingText: string
@@ -39,8 +43,12 @@ export default function ChatMessages({
     isSearching,
     isGroupChat,
     loading,
+    isLoadingMore,
+    hasMoreMessages,
     participants,
     messagesEndRef,
+    messagesListRef,
+    onMessagesScroll,
     attachmentUrls,
     editingMessageId,
     editingText,
@@ -280,7 +288,20 @@ export default function ChatMessages({
     }
 
     return (
-            <div className="message-list">
+            <div
+                ref={messagesListRef}
+                className="message-list"
+                onScroll={onMessagesScroll}
+            >
+                {isLoadingMore ? (
+                    <div className="older-messages-status" role="status">
+                        Загружаем предыдущие сообщения…
+                    </div>
+                ) : !hasMoreMessages && messages.length > 0 ? (
+                    <div className="older-messages-status">
+                        Начало истории
+                    </div>
+                ) : null}
                 {loading && messages.length === 0 ? (
                     <div className="chat-loading">Загрузка...</div>
                 ) : messages.length === 0 ? (

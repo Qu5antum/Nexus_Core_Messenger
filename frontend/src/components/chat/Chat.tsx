@@ -48,6 +48,19 @@ export default function Chat() {
         scrollToBottom,
         navigate,
     })
+    const scrollToBottomIfNear = useCallback(() => {
+        const container = chatData.messagesListRef.current
+        if (!container) {
+            scrollToBottom()
+            return
+        }
+
+        const distanceFromBottom =
+            container.scrollHeight - container.scrollTop - container.clientHeight
+        if (distanceFromBottom < 160) {
+            scrollToBottom()
+        }
+    }, [chatData.messagesListRef, scrollToBottom])
     const attachments = useChatAttachments(chatId, chatData.messages)
     const messageActions = useChatMessages({
         chatId,
@@ -67,10 +80,10 @@ export default function Chat() {
         chatId,
         currentUserId,
         setMessages: chatData.setMessages,
-		setOnlineUsers: chatData.setOnlineUsers,
-		setParticipants: chatData.setParticipants,
-		scrollToBottom: () => scrollToBottom(),
-		onParticipantRemoved: handleParticipantRemoved,
+			setOnlineUsers: chatData.setOnlineUsers,
+			setParticipants: chatData.setParticipants,
+			scrollToBottom: scrollToBottomIfNear,
+			onParticipantRemoved: handleParticipantRemoved,
 	})
 
     const currentUsername = localStorage.getItem('username') || ''
@@ -129,8 +142,12 @@ export default function Chat() {
             searchResults={messageActions.searchResults}
             isSearching={messageActions.isSearching}
             loading={chatData.loading}
+            isLoadingMore={chatData.isLoadingMore}
+            hasMoreMessages={chatData.hasMoreMessages}
             participants={chatData.participants}
             messagesEndRef={messagesEndRef}
+            messagesListRef={chatData.messagesListRef}
+            onMessagesScroll={chatData.handleMessagesScroll}
             attachmentUrls={attachments.attachmentUrls}
             editingMessageId={messageActions.editingMessageId}
             editingText={messageActions.editingText}
