@@ -8,7 +8,7 @@ import json
 from typing import Callable
 
 from src.database.models import MessageType, Message, MessageAttachment
-from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate
+from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate, MessagesPaginatedRequest
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from .helper import Helper
@@ -31,8 +31,20 @@ class MessageService:
         self.attachment_service = MessageAttachmentService(self.uow_factory)
 
     @staticmethod
-    def _get_messages_by_chat_cache_key(user_id: UUID, chat_id: UUID) -> str:
-        return f"chat:{chat_id}:user:{user_id}:messages"
+    def _get_messages_by_chat_cache_key(
+        user_id: UUID,
+        chat_id: UUID,
+        limit: int = 50,
+        before_sent_at: datetime | None = None,
+        before_id: UUID | None = None,
+    ) -> str:
+        before_ts = before_sent_at.isoformat() if before_sent_at else "latest"
+        before_uid = str(before_id) if before_id else "none"
+
+        return (
+            f"chat:{chat_id}:user:{user_id}:messages:"
+            f"limit:{limit}:before_ts:{before_ts}:before_id:{before_uid}"
+        )
 
     @staticmethod
     def _get_message_by_id_cache_key(message_id: UUID) -> str:
@@ -338,8 +350,14 @@ class MessageService:
 
         return {"detail": "Message deleted"}
 
-    async def get_messages_in_chat(self, current_user_id: UUID, chat_id: UUID) -> list[MessageResponse]:
-        cache_key = self._get_messages_by_chat_cache_key(current_user_id, chat_id)
+    async def get_messages_in_chat(self, current_user_id: UUID, chat_id: UUID, messages_request: MessagesPaginatedRequest) -> list[MessageResponse]:
+        cache_key = self._get_messages_by_chat_cache_key(
+            current_user_id, 
+            chat_id,
+            messages_request.limit,
+            messages_request.before_sent_at,
+            messages_request.before_id
+        )
 
         cached_data = await self.redis.get(cache_key)
 
@@ -356,7 +374,13 @@ class MessageService:
         await self.helper.get_participant_or_403(current_user_id, chat_id)
 
         async with self.uow_factory() as uow:
-            messages = await uow.messages.get_all_messages_by_chat_id(chat_id, current_user_id)
+            messages = await uow.messages.get_all_messages_by_chat_id(
+                chat_id, 
+                current_user_id,
+                messages_request.limit,
+                messages_request.before_sent_at,
+                messages_request.before_id
+            )
 
         serialized = [
             MessageResponse.model_validate(message).model_dump(mode="json")

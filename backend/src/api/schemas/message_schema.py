@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from uuid import UUID
 from typing import Optional
 from datetime import datetime
@@ -31,3 +31,9 @@ class MessageUpdate(BaseModel):
 
 class ForwardMessageSchema(BaseModel):
     chat_ids: list[UUID]
+
+
+class MessagesPaginatedRequest(BaseModel):
+	limit: int = Field(default=50, ge=1, le=100)
+	before_sent_at: datetime | None = None
+	before_id: UUID | None = None

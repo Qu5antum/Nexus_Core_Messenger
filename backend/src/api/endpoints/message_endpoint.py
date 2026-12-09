@@ -4,7 +4,7 @@ from typing import Callable
 
 from src.database.models import User, UserRole
 from src.services.message_service import MessageService
-from src.api.schemas.message_schema import MessageResponse, MessageRequest, MessageUpdate, ForwardMessageSchema
+from src.api.schemas.message_schema import MessageResponse, MessageRequest, MessageUpdate, ForwardMessageSchema, MessagesPaginatedRequest
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
 from src.redis.rate_limiter import RateLimiter
@@ -80,12 +80,14 @@ async def delete_message(
 @message_route.get("/chat/{chat_id}/messages", response_model=list[MessageResponse], status_code=200)
 async def get_messages_in_chat(
     chat_id: UUID,
+    messages_request: MessagesPaginatedRequest = Depends(),
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     message_service: MessageService = Depends(get_message_service)
 ):
     return await message_service.get_messages_in_chat(
         user.id,
-        chat_id
+        chat_id,
+        messages_request
     )
 
 
