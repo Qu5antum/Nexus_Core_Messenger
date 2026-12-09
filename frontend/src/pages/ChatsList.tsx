@@ -20,6 +20,7 @@ import {
     updateChat,
     deleteChat,
     getUnreadMessagesCount,
+    searchChats,
 } from '../api/chats'
 import { buildWsUrl } from '../api/client'
 
@@ -49,6 +50,9 @@ type ChatsListProps = {
 export default function ChatsList({ onLogout }: ChatsListProps) {
     const [chats, setChats] = useState<Chat[]>([])
     const [searchQuery, setSearchQuery] = useState('')
+    const [searchResults, setSearchResults] = useState<Chat[] | null>(null)
+    const [searchLoading, setSearchLoading] = useState(false)
+    const [searchError, setSearchError] = useState<string | null>(null)
     const [title, setTitle] = useState('')
     const [phone, setPhone] = useState('')
     const [createMode, setCreateMode] = useState<'group' | 'private' | null>(null)
@@ -189,6 +193,39 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
             avatarUrlsRef.current.clear()
         }
     }, [])
+
+    useEffect(() => {
+        const query = searchQuery.trim()
+        if (!query) {
+            setSearchResults(null)
+            setSearchError(null)
+            setSearchLoading(false)
+            return
+        }
+
+        let cancelled = false
+        setSearchLoading(true)
+        setSearchError(null)
+        const timer = window.setTimeout(async () => {
+            try {
+                const results = await searchChats(query)
+                if (!cancelled) setSearchResults(results)
+            } catch (e: any) {
+                console.error(e)
+                if (!cancelled) {
+                    setSearchResults([])
+                    setSearchError(String(e?.response?.data?.detail || 'Не удалось выполнить поиск'))
+                }
+            } finally {
+                if (!cancelled) setSearchLoading(false)
+            }
+        }, 250)
+
+        return () => {
+            cancelled = true
+            window.clearTimeout(timer)
+        }
+    }, [searchQuery])
 
     useEffect(() => {
         const token = localStorage.getItem('access_token')
@@ -568,12 +605,17 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         }
     }
 
-    const filteredChats = chats.filter((chat) => {
-        const name = getChatName(chat)
-        return name
-            .toLowerCase()
-            .includes(searchQuery.toLowerCase())
-    })
+    const filteredChats = searchResults === null
+        ? chats
+        : searchResults.map((result) => {
+            const existing = chats.find((chat) => chat.id === result.id)
+            return {
+                ...existing,
+                ...result,
+                avatar: existing?.avatar,
+                unread_count: existing?.unread_count ?? 0,
+            } as Chat
+        })
 
     return (
         <div
@@ -586,7 +628,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
             <div className="sidebar-search">
                 <div className="chats-search-row">
                     <div className="search-input-wrapper">
-                        <span className="search-icon">🔍</span>
                         <input
                             type="text"
                             placeholder="Поиск чатов..."
@@ -658,6 +699,12 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                     >
                         Загрузка чатов...
                     </div>
+                ) : searchLoading ? (
+                    <div
+                        style={{ padding: '16px', textAlign: 'center', color: 'var(--muted)', fontSize: '0.88rem' }}
+                    >
+                        Поиск чатов...
+                    </div>
                 ) : filteredChats.length === 0 ? (
                     <div
                         style={{
@@ -667,7 +714,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                             fontSize: '0.88rem',
                         }}
                     >
-                        Чаты не найдены
+                        {searchError || 'Чаты не найдены'}
                     </div>
                 ) : (
                     filteredChats.map((chat) => {

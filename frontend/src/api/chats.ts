@@ -110,6 +110,9 @@ export const getChatAvatar = async (
 
 export const getChats = () => api.get('/api/chat/all').then(r => r.data)
 
+export const searchChats = (chatTitle: string) =>
+    api.get('/api/chat/search', { params: { chat_title: chatTitle } }).then(r => r.data)
+
 export const createPrivateChat = (phone_number: string) =>
     api.post('/api/chat/private_chat/create', null, { params: { phone_number } }).then(r => r.data)
 
