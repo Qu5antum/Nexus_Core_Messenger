@@ -43,6 +43,7 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chats.get_chat_if_private_title_as_username = AsyncMock()
     uow.chats.change_private_chat_avatar = AsyncMock()
     uow.chats.get_chats_by_ids = AsyncMock()
+    uow.chats.search_chats = AsyncMock()
     uow.chats.get_users_common_chat_by_user_ids = AsyncMock()
     uow.chats.update = AsyncMock()
     uow.chats.delete = AsyncMock()
@@ -1098,3 +1099,40 @@ async def test_update_chat_cleans_new_avatar_and_wraps_database_error() -> None:
     )
     uow.chat_participants.get_user_ids_by_chat_id.assert_not_awaited()
     redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_chat_by_title_returns_private_chat_matched_by_peer_username() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    private_chat = ChatResponse(
+        id=uuid4(),
+        is_group=False,
+        title="Alice Johnson",
+    )
+    uow.chats.search_chats.return_value = [private_chat]
+
+    result = await service.search_chat_by_title("Alice", current_user_id)
+
+    assert result == [private_chat]
+    assert result[0].title == "Alice Johnson"
+    uow.chats.search_chats.assert_awaited_once_with("Alice", current_user_id)
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_chat_by_title_returns_empty_list_when_no_chat_matches() -> None:
+    service, redis, uow = make_chat_service()
+    current_user_id = uuid4()
+    uow.chats.search_chats.return_value = []
+
+    result = await service.search_chat_by_title("Missing user", current_user_id)
+
+    assert result == []
+    uow.chats.search_chats.assert_awaited_once_with(
+        "Missing user",
+        current_user_id,
+    )
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
