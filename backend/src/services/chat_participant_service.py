@@ -312,3 +312,19 @@ class ChatParticipantService:
 		)
 
 		return {"detail": "User successfully leaved from chat"}
+
+	async def search_participant_in_chats_by_username(self, chat_id: UUID, current_user_id: UUID, username: str) -> list[ChatParticipantResponse]:
+		chat = await self.helper.get_chat_or_404(chat_id)
+		await self.helper.get_participant_or_403(current_user_id, chat_id)
+
+		if not chat.is_group:
+			logger.warning("Chat is not group, cannot search participants, chat id: %s", chat_id)
+
+			raise BadRequestException("Chat is not group, cannot search participants")
+
+		async with self.uow_factory() as uow:
+			participants = await uow.chat_participants.search_participants_in_chat(chat_id, username)
+
+		logger.info("Successful response of participants in chat, chat id: %s", chat_id)
+
+		return participants

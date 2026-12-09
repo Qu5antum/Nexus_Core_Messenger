@@ -5,6 +5,7 @@ from typing import Optional
 
 from .base_repository import BaseRepository
 from src.database.models import ChatParticipant, Chat
+from src.api.schemas.chat_schema import ChatParticipantResponse
 
 
 class ChatParticipantRepository(BaseRepository):
@@ -88,3 +89,29 @@ class ChatParticipantRepository(BaseRepository):
 		)
 
 		return await self.session.scalar(stmt)
+
+	async def search_participants_in_chat(self, chat_id: UUID, username: str) -> list[ChatParticipantResponse]:
+		query = username.strip().lower()
+
+		stmt = (
+			select(self.model)
+			.options(selectinload(self.model.user))
+			.join(self.model.user)
+			.where(self.model.chat_id == chat_id)
+		)
+
+		result = await self.session.execute(stmt)
+		participants = result.scalars().all()
+
+		items: list[ChatParticipantResponse] = []
+
+		for participant in participants:
+			user_obj = participant.user
+			resolved_username = (user_obj.username or "") if user_obj else ""
+
+			if query and query not in resolved_username.lower():
+				continue
+
+			items.append(ChatParticipantResponse.model_validate(participant))
+
+		return items
