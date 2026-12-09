@@ -7,6 +7,7 @@ from src.database.db import AsyncSession
 from .base_repository import BaseRepository
 from src.repositories.user_repository import UserRepository
 from src.database.models import Chat, ChatParticipant
+from src.api.schemas.chat_schema import ChatResponse
 
 
 class ChatRepository(BaseRepository):
@@ -152,3 +153,46 @@ class ChatRepository(BaseRepository):
 		)
 		
 		return result.scalar_one_or_none()
+
+	async def search_chats(self, chat_title: str, current_user_id: UUID) -> list[ChatResponse]:
+		query = chat_title.strip().lower()
+
+		stmt = (
+			select(self.model)
+			.options(selectinload(self.model.chat_participants))
+			.join(self.model.chat_participants)
+			.where(ChatParticipant.user_id == current_user_id)
+		)
+
+		result = await self.session.execute(stmt)
+		chats = result.scalars().all()
+
+		items: list[ChatResponse] = []
+
+		for chat in chats:
+			if chat.is_group:
+				resolved_title = chat.title or ""
+
+			else:
+				other = next(
+					(p for p in chat.chat_participants if p.user_id != current_user_id),
+					None,
+				)
+				
+				if not other:
+					continue
+
+				username = await self.user_repo.get_username_by_user_id(other.user_id)
+				resolved_title = username or ""
+
+			if query and query not in resolved_title.lower():
+				continue
+
+			items.append(
+				ChatResponse.model_validate(chat).model_copy(
+					update={"title": resolved_title}
+				)
+			)
+
+		return items
+	

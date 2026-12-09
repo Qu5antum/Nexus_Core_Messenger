@@ -54,6 +54,18 @@ async def create_group_chat(
 	return await chat_service.create_group_chat(chat_create, user.id, file)
 
 
+@chat_route.get("/chat/search", status_code=200)
+async def search_chats(
+	chat_title: str,
+	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+	chat_service: ChatService = Depends(get_chat_service)
+):
+	return await chat_service.search_chat_by_title(
+		chat_title=chat_title,
+		current_user_id=user.id
+	)
+
+
 @chat_route.patch("/chat/{chat_id}/chat_update", response_model=ChatResponse, status_code=200)
 async def update_chat(
 	chat_id: UUID,

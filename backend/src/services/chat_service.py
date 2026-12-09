@@ -567,3 +567,11 @@ class ChatService:
 		logger.info("Successful response of messages count, chat id: %s, user id: %s", chat_id, current_user_id)
 
 		return messages_count
+
+	async def search_chat_by_title(self, chat_title: str, current_user_id: UUID) -> list[ChatResponse]:
+		async with self.uow_factory() as uow:
+			chats = await uow.chats.search_chats(chat_title, current_user_id)
+
+		logger.info("Successful response of searching chat, user id: %s", current_user_id)
+
+		return chats
