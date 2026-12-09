@@ -1,6 +1,6 @@
 from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, DeclarativeBase, relationship
-from sqlalchemy import Enum as SQLEnum
+from sqlalchemy import Enum as SQLEnum, Index
 from sqlalchemy.dialects.postgresql import UUID
 import uuid
 import datetime
@@ -122,6 +122,10 @@ class ChatParticipant(Base):
 
 class Message(Base):
     __tablename__ = "messages"
+
+    __table_args__ = (
+        Index("ix_messages_chat_id_sent_at_id", "chat_id", "sent_at", "id"),
+    )
     
     chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id"), index=True)
     chat: Mapped['Chat'] = relationship(back_populates="chat_messages")
@@ -160,7 +164,8 @@ class Message(Base):
     sent_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        server_default=func.now()
+        server_default=func.now(),
+        index=True
     )
 
     edited_at: Mapped[datetime.datetime | None] = mapped_column(
@@ -171,11 +176,6 @@ class Message(Base):
 
 class MessageAttachment(Base):
     __tablename__ = "message_attachments"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        primary_key=True,
-        default=uuid.uuid4
-    )
 
     message_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("messages.id", ondelete="CASCADE"),
