@@ -1,5 +1,5 @@
 import './App.css'
-import { BrowserRouter, Routes, Route, Outlet, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Outlet, Navigate, Link } from 'react-router-dom'
 import { AuthProvider, useAuth } from './AuthContext'
 import Login from './pages/Login'
 import Register from './pages/Register'
@@ -19,14 +19,14 @@ function MainLayout() {
       {/* Левая колонка: Сайбар с профилем и списком чатов */}
       <aside className="sidebar">
         <header className="sidebar-header">
-          <div className="user-profile">
+          <Link to="/profile" className="user-profile profile-user-link" aria-label="Мой профиль" title="Мой профиль">
             <div className="user-avatar">
               {username ? username[0].toUpperCase() : 'G'}
             </div>
             <div className="user-info">
               <span className="user-name">{username || 'Гость'}</span>
             </div>
-          </div>
+          </Link>
           <div id="sidebar-menu-slot" className="sidebar-menu-slot" />
         </header>
 

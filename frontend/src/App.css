@@ -32,3 +32,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 @media(max-width:600px){.chats-search-row{gap:6px}.menu-trigger{width:36px;height:36px;border-radius:10px}.create-chat-popover{right:auto;left:0;width:min(320px,calc(100vw - 28px))}.account-menu-popover{width:176px}.sidebar-actions .menu-trigger{width:32px;height:32px;font-size:1.35rem}}
 
 .sidebar-menu-slot{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end}.create-chat-popover{width:280px;max-width:calc(100vw - 28px)}.create-menu-actions{display:flex;flex-direction:column;gap:2px}.create-menu-actions .menu-item{min-height:40px}.create-menu-actions .menu-item-danger{margin-top:4px;border-top:1px solid #edf1f6;border-radius:0 0 9px 9px;padding-top:11px}.create-chat-section{margin-top:10px;padding-top:11px;border-top:1px solid #edf1f6}.create-chat-form{align-items:center}.create-chat-form input{width:1px}
+
+.profile-user-link{padding:4px 6px;margin-left:-6px;border-radius:12px;color:inherit;text-decoration:none;transition:background .18s}.profile-user-link:hover{background:#f0f4fa}

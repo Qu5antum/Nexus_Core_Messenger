@@ -583,15 +583,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                 height: '100%',
             }}
         >
-            <div className="sidebar-profile-button">
-                <Link
-                    to="/profile"
-                    className="profile-link"
-                >
-                    <span className="profile-icon">👤</span>
-                    <span>Мой профиль</span>
-                </Link>
-            </div>
             <div className="sidebar-search">
                 <div className="chats-search-row">
                     <div className="search-input-wrapper">
