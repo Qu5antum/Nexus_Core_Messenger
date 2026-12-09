@@ -32,6 +32,7 @@ def make_chat_participant_service() -> tuple[
     uow.chat_participants = MagicMock()
     uow.chat_participants.check_is_participant_in_chat = AsyncMock()
     uow.chat_participants.get_participants = AsyncMock()
+    uow.chat_participants.search_participants_in_chat = AsyncMock()
     uow.chat_participants.create = AsyncMock()
     uow.chat_participants.delete = AsyncMock()
 
@@ -742,3 +743,116 @@ async def test_add_participant_to_group_chat_succeeds_if_event_publishing_fails(
         user.id,
     )
     assert redis.delete.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_search_participant_in_chats_by_username_returns_matching_participants() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    username = "alice"
+    participants = [make_participant_record(chat_id=chat_id)]
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=make_group_chat(chat_id)
+    )
+    service.helper.get_participant_or_403 = AsyncMock()
+    uow.chat_participants.search_participants_in_chat.return_value = participants
+
+    result = await service.search_participant_in_chats_by_username(
+        chat_id,
+        current_user_id,
+        username,
+    )
+
+    assert result == participants
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chat_participants.search_participants_in_chat.assert_awaited_once_with(
+        chat_id,
+        username,
+    )
+    service.uow_factory.assert_called_once_with()
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_participant_in_chats_by_username_rejects_private_chat() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(id=chat_id, is_group=False)
+    )
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    with pytest.raises(
+        BadRequestException,
+        match="Chat is not group, cannot search participants",
+    ):
+        await service.search_participant_in_chats_by_username(
+            chat_id,
+            current_user_id,
+            "alice",
+        )
+
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    service.uow_factory.assert_not_called()
+    uow.chat_participants.search_participants_in_chat.assert_not_awaited()
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_participant_in_chats_by_username_requires_chat_membership() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=make_group_chat(chat_id)
+    )
+    service.helper.get_participant_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("User not participant in chat")
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.search_participant_in_chats_by_username(
+            chat_id,
+            current_user_id,
+            "alice",
+        )
+
+    uow.chat_participants.search_participants_in_chat.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_participant_in_chats_by_username_propagates_chat_not_found() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        side_effect=NotFoundException("Chat not found")
+    )
+    service.helper.get_participant_or_403 = AsyncMock()
+
+    with pytest.raises(NotFoundException, match="Chat not found"):
+        await service.search_participant_in_chats_by_username(
+            chat_id,
+            uuid4(),
+            "alice",
+        )
+
+    service.helper.get_participant_or_403.assert_not_awaited()
+    uow.chat_participants.search_participants_in_chat.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
