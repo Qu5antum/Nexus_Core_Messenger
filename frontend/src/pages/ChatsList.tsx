@@ -618,13 +618,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         })
 
     return (
-        <div
-            style={{
-                display: 'flex',
-                flexDirection: 'column',
-                height: '100%',
-            }}
-        >
+        <div className="chats-list-container">
             <div className="sidebar-search">
                 <div className="chats-search-row">
                     <div className="search-input-wrapper">

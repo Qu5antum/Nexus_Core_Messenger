@@ -34,3 +34,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .sidebar-menu-slot{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end}.create-chat-popover{width:280px;max-width:calc(100vw - 28px)}.create-menu-actions{display:flex;flex-direction:column;gap:2px}.create-menu-actions .menu-item{min-height:40px}.create-menu-actions .menu-item-danger{margin-top:4px;border-top:1px solid #edf1f6;border-radius:0 0 9px 9px;padding-top:11px}.create-chat-section{margin-top:10px;padding-top:11px;border-top:1px solid #edf1f6}.create-chat-form{align-items:center}.create-chat-form input{width:1px}
 
 .profile-user-link{padding:4px 6px;margin-left:-6px;border-radius:12px;color:inherit;text-decoration:none;transition:background .18s}.profile-user-link:hover{background:#f0f4fa}
+
+/* Full viewport messenger layout; only the chat list scrolls inside the sidebar. */
+.app{width:100%;height:100dvh;margin:0}.app-container{width:100%;height:100dvh;min-height:0;border:0;border-radius:0;box-shadow:none}.sidebar{min-height:0;overflow:hidden}.sidebar-header,.sidebar-search{flex:0 0 auto}.chats-list-container{display:flex;flex:1 1 0%;flex-direction:column;min-height:0;overflow:hidden}.chats-list{flex:1 1 0%;min-height:0;overflow-y:auto}.main-chat-area{min-height:0;overflow:hidden}
