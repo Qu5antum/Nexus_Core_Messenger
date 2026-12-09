@@ -15,6 +15,8 @@ A full-stack messaging application built with **FastAPI + React**, supporting pr
 - [Local Development](#local-development)
 - [Main API Routes](#main-api-routes)
 - [Redis and Caching](#redis-and-caching)
+- [Rate Limiting](#rate-limiting)
+- [Unit of Work](#unit-of-work)
 - [WebSocket and Real-time Events](#websocket-and-real-time-events)
 - [Data Model](#data-model)
 - [Testing and Troubleshooting](#testing-and-troubleshooting)
@@ -44,6 +46,7 @@ A full-stack messaging application built with **FastAPI + React**, supporting pr
 - Delete a chat through owner/user permissions or a dedicated admin route.
 - Chat list with an unread-message count.
 - Mark individual chats as read.
+- Search groups by title and private chats by the other participant's username.
 
 ### Messages
 
@@ -72,6 +75,7 @@ A full-stack messaging application built with **FastAPI + React**, supporting pr
 
 - PostgreSQL 15 for persistent data.
 - Redis 7 for Pub/Sub, TTL caching, and counters.
+- Redis-backed rate limiting for sensitive API operations.
 - Automatic Alembic migrations at backend container startup.
 - Docker Compose for the complete application.
 - Nginx for the built React application.
@@ -138,9 +142,11 @@ The backend is divided into layers:
 2. **Schemas** define Pydantic input and response models.
 3. **Services** implement chat, message, participant, file, and profile business logic.
 4. **Repositories** encapsulate async SQLAlchemy database operations.
-5. **Redis/WebSocket** distribute real-time events and maintain online presence.
+5. **Unit of Work** provides repositories within one async session and manages the transaction.
+6. **Redis/WebSocket** distribute real-time events and maintain online presence.
 
 REST requests persist data in PostgreSQL. Message events are published to Redis, while a subscriber forwards them to connected WebSocket clients.
+Services receive a Unit of Work factory and create a separate unit for each operation. A successful context commits the transaction; an exception triggers rollback. The session closes in either case.
 
 ## Project Structure
 
@@ -162,8 +168,10 @@ Messenger_Service/
 │   │   ├── repositories/
 │   │   ├── services/
 │   │   ├── subscriber/
+│   │   ├── transactions/
 │   │   └── websocket/
 │   ├── migrations/
+│   ├── tests/
 │   ├── avatars/
 │   ├── requirements.txt
 │   ├── Dockerfile
@@ -296,7 +304,7 @@ All protected routes require:
 |---|---|---|
 | `POST` | `/api/user/register` | Register |
 | `POST` | `/api/user/login` | Login |
-| `POST` | `/api/user/refresh?token=<refresh_token>` | Refresh token |
+| `POST` | `/api/user/refresh` | Refresh token; JSON body: `{"token": "<refresh_token>"}` |
 
 Registration uses JSON:
 
@@ -333,8 +341,9 @@ Profile updates accept `multipart/form-data`:
 | `POST` | `/api/chat/private_chat/create?phone_number=...` | Create private chat |
 | `POST` | `/api/chat/group_chat/create` | Create group |
 | `GET` | `/api/chat/all` | Chat list |
+| `GET` | `/api/chat/search?chat_title=...` | Search groups by title and private chats by the other participant's username |
 | `GET` | `/api/chat/{chat_id}` | Chat details |
-| `PUT` | `/api/chat/{chat_id}/chat_update` | Edit chat |
+| `PATCH` | `/api/chat/{chat_id}/chat_update` | Edit chat |
 | `DELETE` | `/api/chat/{chat_id}/delete` | Delete chat |
 | `GET` | `/api/user/{user_id}/chat/all` | Common chats with a user |
 | `PUT` | `/api/chat/{chat_id}/read` | Mark chat as read |
@@ -424,6 +433,26 @@ Mutating operations invalidate affected cache keys. Sending, editing, deleting, 
 
 Redis is not the system of record. PostgreSQL stores all entities and is queried after cache misses. A Redis restart removes cached values but cannot lose persistent application data.
 
+## Rate Limiting
+
+`RateLimiter` stores request counters in Redis and uses fixed time windows. Each key includes the limiter category, request path, client IP address, and window number. Limits are therefore tracked separately for each path and IP address.
+
+| Category | Limit | Protected operations |
+|---|---:|---|
+| Authentication | 5 requests per minute | Registration, login, and token refresh |
+| Chats | 30 requests per minute | Create, search, update, and delete chats |
+| Participants | 10 requests per minute | Add, remove, and leave chat |
+| Messages | 40 requests per minute | Send, edit, delete, search, and forward messages |
+| User profile | 10 requests per minute | Update profile |
+
+Exceeding a limit returns `429 Too Many Requests` with a `Retry-After` header containing the seconds until another request can be made. Limits are configured when the application is created in `src/main.py`.
+
+## Unit of Work
+
+`get_uow_factory` provides services with a callable factory that creates a new `UnitOfWork` for each operation. The unit creates an async session and repositories for users, chats, participants, messages, and attachments.
+
+The context manager commits on successful completion and rolls back when an exception occurs. It closes the session after the transaction. This keeps transaction boundaries in the service layer and avoids sharing an already-created session across operations.
+
 ### Pub/Sub event format
 
 The channel is specific to a chat:
@@ -448,7 +477,7 @@ Events are JSON-encoded before publication:
 }
 ```
 
-The currently implemented event handler type is `message_created`. The subscriber contains reserved branches for `message_updated`, `message_deleted`, and `typing`, but those event types are not currently published.
+The subscriber forwards `message_created`, `message_updated`, `message_deleted`, `chat.read`, `participant.add`, `participant.remove`, and `participant.leave` events. The `typing` event is not currently forwarded.
 
 ## WebSocket and Real-time Events
 
@@ -504,12 +533,18 @@ Sending a text message through REST or WebSocket uses the same `MessageService` 
 | Event | Purpose |
 |---|---|
 | `message_created` | Deliver a new message to chat participants |
+| `message_updated` | Deliver an edited message to chat participants |
+| `message_deleted` | Notify chat participants that a message was deleted |
+| `chat.read` | Update the read status in a chat |
+| `participant.add` | Notify about a participant joining |
+| `participant.remove` | Notify chat participants and the removed user |
+| `participant.leave` | Notify about a participant leaving |
 | `user.online` | A user connected its first active socket |
 | `user.offline` | A user disconnected its final active socket |
 | `pong` | Response to an incoming `ping` |
 | `error` | Invalid event type or parameters |
 
-On the first connection for a user, the server publishes a related-user online event. On the final disconnection, it updates `last_seen_at`, removes affected participant caches, and sends an offline event to related users.
+On the first connection for a user, the server publishes a related-user online event. On the final disconnection, it updates `last_seen_at`, removes affected participant caches, and sends an offline event to related users. Participant changes are broadcast to chat members; a removed user also receives a `participant.removed` notification.
 
 ### Complete new-message flow
 
@@ -584,6 +619,14 @@ Check backend health:
 ```bash
 curl http://localhost:8000/_info
 ```
+
+Run backend unit tests from the `backend` directory:
+
+```bash
+python -m pytest -v
+```
+
+GitHub Actions runs the test suite on pushes and pull requests to `main`.
 
 Common checks:
 
