@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, UploadFile, Form, File
+from fastapi import APIRouter, Depends, UploadFile, Form, File, Request
 from uuid import UUID
 from typing import Callable
 
@@ -10,11 +10,16 @@ from src.redis.redis_service import RedisService
 from src.transactions.unit_of_work import UnitOfWork
 from src.api.dependencies.uow import get_uow_factory
 from src.api.dependencies.redis import get_redis_service
+from src.redis.rate_limiter import RateLimiter
 
 user_route = APIRouter(
     prefix="/api",
     tags=["User"]
 )
+
+async def limit_user(request: Request) -> None:
+    limiter: RateLimiter = request.app.state.user_limiter
+    await limiter.check(request)
 
 async def get_user_service(
     uow_factory: Callable[[], UnitOfWork] = Depends(get_uow_factory),
@@ -31,7 +36,7 @@ async def get_current_user_profile(
     return await user_service.get_current_user_profile(user.id)
 
 
-@user_route.patch("/user/update/profile", status_code=200)
+@user_route.patch("/user/update/profile", dependencies=[Depends(limit_user)], status_code=200)
 async def update_profile(
     username: str | None = Form(None),
     phone_number: str | None = Form(None),

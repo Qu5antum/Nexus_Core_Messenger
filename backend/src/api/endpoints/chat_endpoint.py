@@ -29,7 +29,7 @@ async def get_chat_service(
 	return ChatService(uow_factory=uow_factory, redis_service=redis_service)
 
 
-@chat_route.post("/chat/private_chat/create", response_model=ChatResponse, status_code=201)
+@chat_route.post("/chat/private_chat/create", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
 async def create_private_chat(
 	phone_number: str,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
@@ -54,7 +54,7 @@ async def create_group_chat(
 	return await chat_service.create_group_chat(chat_create, user.id, file)
 
 
-@chat_route.get("/chat/search", status_code=200)
+@chat_route.get("/chat/search", dependencies=[Depends(limit_chat)], status_code=200)
 async def search_chats(
 	chat_title: str,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
@@ -66,7 +66,7 @@ async def search_chats(
 	)
 
 
-@chat_route.patch("/chat/{chat_id}/chat_update", response_model=ChatResponse, status_code=200)
+@chat_route.patch("/chat/{chat_id}/chat_update", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=200)
 async def update_chat(
 	chat_id: UUID,
 	title: str | None = Form(None),

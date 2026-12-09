@@ -28,7 +28,7 @@ async def get_message_service(
     return MessageService(uow_factory=uow_factory, redis_service=redis_service)
 
 
-@message_route.post("/chat/{chat_id}/message/send", response_model=MessageResponse, status_code=201)
+@message_route.post("/chat/{chat_id}/message/send", dependencies=[Depends(limit_message)],  response_model=MessageResponse, status_code=201)
 async def send_message(
     chat_id: UUID,
     message: str | None = Form(None),

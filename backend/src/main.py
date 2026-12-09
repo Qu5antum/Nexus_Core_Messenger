@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI):
 
     app.state.chat_limiter = RateLimiter(
         redis=redis_client,
-        max_requests=20,
+        max_requests=30,
         window_seconds=60,
         prefix="rl:chat"
     )
@@ -58,9 +58,16 @@ async def lifespan(app: FastAPI):
 
     app.state.message_limiter = RateLimiter(
         redis=redis_client,
-        max_requests=30,
+        max_requests=40,
         window_seconds=60,
         prefix="rl:message",
+    )
+
+    app.state.user_limiter = RateLimiter(
+        redis=redis_client,
+        max_requests=10,
+        window_seconds=60,
+        prefix="rl:user",
     )
 
     participant_repo = ChatParticipantRepository(

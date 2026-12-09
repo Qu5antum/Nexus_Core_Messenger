@@ -69,7 +69,7 @@ async def get_participants(
     )
 
 
-@chat_participant_route.delete("/chat/{chat_id}/leave", status_code=200)
+@chat_participant_route.delete("/chat/{chat_id}/leave", dependencies=[Depends(limit_chat_participant)], status_code=200)
 async def leave_chat(
     chat_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
