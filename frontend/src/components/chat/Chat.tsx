@@ -204,6 +204,8 @@ export default function Chat() {
 
                 {isGroupChat && (
                     <ChatSidebar
+                        key={chatId}
+                        chatId={chatId}
                         currentUserId={currentUserId}
                         participants={chatData.participants}
                         onlineUsers={chatData.onlineUsers}

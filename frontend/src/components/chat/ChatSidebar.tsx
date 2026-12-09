@@ -1,4 +1,5 @@
-import type { KeyboardEvent } from 'react'
+import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { searchParticipantsInChat } from '../../api/chats'
 import type { Participant } from './chat.types'
 import {
     formatLastSeen,
@@ -8,6 +9,7 @@ import {
 } from './chat.utils'
 
 type ChatSidebarProps = {
+    chatId: string
     currentUserId: string
     participants: Participant[]
     onlineUsers: Set<string>
@@ -22,6 +24,7 @@ type ChatSidebarProps = {
 }
 
 export default function ChatSidebar({
+    chatId,
     currentUserId,
     participants,
     onlineUsers,
@@ -34,6 +37,41 @@ export default function ChatSidebar({
     onLeaveChat,
     onParticipantClick,
 }: ChatSidebarProps) {
+    const [participantSearch, setParticipantSearch] = useState('')
+    const [searchResults, setSearchResults] = useState<Participant[] | null>(null)
+    const [isSearching, setIsSearching] = useState(false)
+    const [searchError, setSearchError] = useState('')
+
+    const handleParticipantSearch = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault()
+        const username = participantSearch.trim()
+        if (!username || isSearching) return
+
+        setIsSearching(true)
+        setSearchError('')
+        try {
+            const results = await searchParticipantsInChat(chatId, username)
+            setSearchResults(results)
+        } catch (error) {
+            const responseError = error as {
+                response?: { data?: { detail?: string } }
+            }
+            setSearchResults([])
+            setSearchError(
+                responseError.response?.data?.detail ||
+                    'Не удалось выполнить поиск участников'
+            )
+        } finally {
+            setIsSearching(false)
+        }
+    }
+
+    const clearParticipantSearch = () => {
+        setParticipantSearch('')
+        setSearchResults(null)
+        setSearchError('')
+    }
+
     const handlePhoneKeyDown = (
         event: KeyboardEvent<HTMLInputElement>
     ) => {
@@ -49,8 +87,48 @@ export default function ChatSidebar({
                     <h3>Участники</h3>
                     <span>{participants.length}</span>
                 </div>
+                <form
+                    className="participant-search"
+                    onSubmit={event => void handleParticipantSearch(event)}
+                >
+                    <input
+                        type="search"
+                        aria-label="Поиск участников по имени"
+                        placeholder="Имя пользователя"
+                        value={participantSearch}
+                        onChange={event => {
+                            setParticipantSearch(event.target.value)
+                            setSearchResults(null)
+                            setSearchError('')
+                        }}
+                    />
+                    <button type="submit" disabled={!participantSearch.trim() || isSearching}>
+                        Найти
+                    </button>
+                    {(participantSearch || searchResults !== null || searchError) && (
+                        <button
+                            type="button"
+                            className="participant-search-clear"
+                            onClick={clearParticipantSearch}
+                        >
+                            Сброс
+                        </button>
+                    )}
+                </form>
                 <div className="participants-list">
-                    {participants.map(participant => {
+                    {isSearching ? (
+                        <div className="participant-search-message" role="status">
+                            Ищем участников…
+                        </div>
+                    ) : searchError ? (
+                        <div className="participant-search-message error" role="alert">
+                            {searchError}
+                        </div>
+                    ) : (searchResults ?? participants).length === 0 ? (
+                        <div className="participant-search-message">
+                            Участники не найдены
+                        </div>
+                    ) : (searchResults ?? participants).map(participant => {
                         const userId = getParticipantUserId(participant)
                         const isCurrent = userId === currentUserId
                         const avatarUrl = userAvatarUrls[userId]

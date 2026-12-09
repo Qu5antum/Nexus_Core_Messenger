@@ -134,6 +134,18 @@ export const getParticipants = async (
     return response.data
 }
 
+export const searchParticipantsInChat = async (
+    chatId: string,
+    username: string
+): Promise<Participant[]> => {
+    const response = await api.get<Participant[]>(
+        `/api/chat/${chatId}/participant/search`,
+        { params: { username } }
+    )
+
+    return response.data
+}
+
 export const removeParticipant = (chatId: string, participantId: string) =>
     api.delete(`/api/chat/${chatId}/participant/${participantId}/remove_participant`).then(r => r.data)
 
