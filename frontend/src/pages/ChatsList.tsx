@@ -22,6 +22,7 @@ import {
     getUnreadMessagesCount,
     searchChats,
 } from '../api/chats'
+import type { ChatResponse } from '../api/types'
 import { buildWsUrl } from '../api/client'
 
 type Chat = {
@@ -116,7 +117,9 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         return chat.is_group ? 'Группа' : 'Личный чат'
     }
 
-    const loadChatAvatar = async (chat: Chat): Promise<Chat> => {
+    const loadChatAvatar = async <T extends { id: string },>(
+        chat: T
+    ): Promise<T & { avatar?: string }> => {
         try {
             const avatar = await getChatAvatar(chat.id)
             avatarUrlsRef.current.add(avatar)
@@ -162,12 +165,10 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
             setLoading(true)
             setError(null)
             const data = await getChats()
-            await loadChatData(
-                data.map((chat: Omit<Chat, 'unread_count'>) => ({
-                    ...chat,
-                    unread_count: 0,
-                }))
+            const chatsWithDefaults: Chat[] = data.map(
+                (chat: ChatResponse) => ({ ...chat, unread_count: 0 })
             )
+            await loadChatData(chatsWithDefaults)
         } catch (e: any) {
             console.error(e)
             setError(
@@ -209,7 +210,14 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         const timer = window.setTimeout(async () => {
             try {
                 const results = await searchChats(query)
-                if (!cancelled) setSearchResults(results)
+                if (!cancelled) {
+                    setSearchResults(
+                        results.map((chat: ChatResponse): Chat => ({
+                            ...chat,
+                            unread_count: 0,
+                        }))
+                    )
+                }
             } catch (e: any) {
                 console.error(e)
                 if (!cancelled) {

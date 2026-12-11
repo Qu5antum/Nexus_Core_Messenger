@@ -1,10 +1,18 @@
 import { useState } from 'react'
 import { useAuth } from '../AuthContext'
 import { useNavigate } from 'react-router-dom'
+import type { RegisterRequest } from '../api/auth'
 
 export default function Register() {
     const { register } = useAuth()
-    const [form, setForm] = useState({ username: '', phone_number: '', password: '', confirm_password: '', role: 'user' })
+    const [form, setForm] = useState<Omit<RegisterRequest, 'description' | 'avatar_url'>>({
+        username: '',
+        phone_number: '',
+        password: '',
+        confirm_password: '',
+        role: 'user',
+        is_active: true,
+    })
     const [msg, setMsg] = useState<string | null>(null)
     const [loading, setLoading] = useState(false)
     const navigate = useNavigate()

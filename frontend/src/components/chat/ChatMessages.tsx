@@ -30,6 +30,10 @@ type ChatMessagesProps = {
     onSaveEdit: () => void
     onCancelEdit: () => void
     onStartEdit: (message: Message) => void
+    onReplyClick: (message: Message) => void
+    onJumpToMessage: (messageId: string) => void
+    onMessageElement: (messageId: string, element: HTMLDivElement | null) => void
+    highlightedMessageId: string | null
     onDeleteMessage: (id: string) => void
     onForwardClick: (message: Message) => void
 }
@@ -58,6 +62,10 @@ export default function ChatMessages({
     onSaveEdit,
     onCancelEdit,
     onStartEdit,
+    onReplyClick,
+    onJumpToMessage,
+    onMessageElement,
+    highlightedMessageId,
     onDeleteMessage,
     onForwardClick
 }: ChatMessagesProps) {
@@ -148,7 +156,10 @@ export default function ChatMessages({
         return (
             <div
                 key={message.id}
-                className={`message-item ${isMine ? 'mine' : ''}`}
+                ref={mode === 'list'
+                    ? element => onMessageElement(message.id, element)
+                    : undefined}
+                className={`message-item ${isMine ? 'mine' : ''} ${highlightedMessageId === message.id ? 'highlighted' : ''}`}
             >
                 <div className="message-author">{senderName}</div>
                 {isEditing ? (
@@ -196,6 +207,59 @@ export default function ChatMessages({
                             </div>
                         )}
 
+                        {message.reply_to_message && (
+                            <button
+                                type="button"
+                                className="message-reply-preview"
+                                onClick={() =>
+                                    onJumpToMessage(message.reply_to_message!.id)
+                                }
+                                title="Перейти к исходному сообщению"
+                            >
+                                <strong>
+                                    {message.reply_to_message.sender.username}
+                                </strong>
+                                {message.reply_to_message.text && (
+                                    <span>{message.reply_to_message.text}</span>
+                                )}
+                                {message.reply_to_message.attachments?.map(
+                                    attachment => {
+                                        const url = attachmentUrls[attachment.id]
+                                        if (
+                                            attachment.mime_type.startsWith('image/') &&
+                                            url
+                                        ) {
+                                            return (
+                                                <img
+                                                    key={attachment.id}
+                                                    src={url}
+                                                    alt={attachment.file_name}
+                                                    className="reply-attachment-image"
+                                                />
+                                            )
+                                        }
+
+                                        return url ? (
+                                            <span
+                                                key={attachment.id}
+                                                className="reply-attachment-link"
+                                            >
+                                                {attachment.file_name}
+                                            </span>
+                                        ) : (
+                                            <span key={attachment.id}>
+                                                Загрузка: {attachment.file_name}
+                                            </span>
+                                        )
+                                    }
+                                )}
+                                {!message.reply_to_message.text &&
+                                    !message.reply_to_message.attachments?.length && (
+                                        <span>Вложение</span>
+                                    )}
+                            </button>
+                        )}
+
                         {message.text && (
                             <div className="message-bubble">
                                 {message.text}
@@ -228,8 +292,15 @@ export default function ChatMessages({
                             </div>
                         )}
 
-                        {isMine && (
-                            <div className="message-actions">
+                        <div className="message-actions">
+                            <button
+                                type="button"
+                                onClick={() => onReplyClick(message)}
+                            >
+                                Ответить
+                            </button>
+                            {isMine && (
+                                <>
                                 {message.text && (
                                     <button
                                         type="button"
@@ -249,8 +320,9 @@ export default function ChatMessages({
                                         ? 'Удаление...'
                                         : 'Удалить'}
                                 </button>
-                            </div>
-                        )}
+                                </>
+                            )}
+                        </div>
                     </>
                 )}
                 <div className="message-forward-action">

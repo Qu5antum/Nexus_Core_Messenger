@@ -129,3 +129,24 @@ async def forward_message(
         chat_ids=body.chat_ids,
         message_id=message_id
     )
+
+@message_route.post("/chat/{chat_id}/message/{message_id}/reply", dependencies=[Depends(limit_message)], status_code=201)
+async def reply_to_message(
+    chat_id: UUID,
+    message_id: UUID,
+    message: str | None = Form(None),
+    file: UploadFile | None = File(None),
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    message_service: MessageService = Depends(get_message_service)
+):
+    message = MessageRequest(
+        text=message
+    )
+
+    return await message_service.reply_to_message(
+        chat_id=chat_id,
+        sender_id=user.id,
+        message_id=message_id,
+        message_create=message,
+        file=file
+    )

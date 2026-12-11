@@ -6,13 +6,18 @@ import type {
     Participant,
     WebSocketPayload,
 } from './chat.types'
-import { getParticipantUserId } from './chat.utils'
+import {
+    getParticipantUserId,
+    removeMessageAndReplyPreviews,
+    replaceMessageAndReplyPreviews,
+} from './chat.utils'
 
 type UseChatWebSocketOptions = {
     chatId: string
     currentUserId: string
     token?: string | null
     setMessages: React.Dispatch<React.SetStateAction<Message[]>>
+    setSearchResults?: React.Dispatch<React.SetStateAction<Message[]>>
 		setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
 		setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
 		scrollToBottom: (smooth?: boolean) => void
@@ -27,6 +32,7 @@ export function useChatWebSocket({
     currentUserId,
     token,
     setMessages,
+    setSearchResults,
 		setOnlineUsers,
 		setParticipants,
 		scrollToBottom,
@@ -285,7 +291,10 @@ export function useChatWebSocket({
                         return
                     }
                     setMessages(previous =>
-                        previous.filter(message => normalizeId(message.id) !== deletedId)
+                        removeMessageAndReplyPreviews(previous, deletedId)
+                    )
+                    setSearchResults?.(previous =>
+                        removeMessageAndReplyPreviews(previous, deletedId)
                     )
                     return
                 }
@@ -303,20 +312,12 @@ export function useChatWebSocket({
                 }
 
                 if (payload.type === 'message_updated') {
-                    setMessages(previous => {
-                        const targetId = normalizeId(incomingMessage.id)
-                        const exists = previous.some(
-                            message => normalizeId(message.id) === targetId
-                        )
-                        if (!exists) {
-                            return previous
-                        }
-                        return previous.map(message =>
-                            normalizeId(message.id) === targetId
-                                ? incomingMessage
-                                : message
-                        )
-                    })
+                    setMessages(previous =>
+                        replaceMessageAndReplyPreviews(previous, incomingMessage)
+                    )
+                    setSearchResults?.(previous =>
+                        replaceMessageAndReplyPreviews(previous, incomingMessage)
+                    )
                     return
                 }
 

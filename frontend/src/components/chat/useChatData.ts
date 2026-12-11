@@ -53,6 +53,8 @@ export function useChatData({
     >({})
 
     const messagesListRef = useRef<HTMLDivElement | null>(null)
+    const messagesRef = useRef(messages)
+    messagesRef.current = messages
     const activeChatIdRef = useRef(chatId)
     activeChatIdRef.current = chatId
     const hasMoreMessagesRef = useRef(true)
@@ -257,6 +259,115 @@ export function useChatData({
         }
     }, [loadOlderMessages])
 
+    const loadMessagesUntil = useCallback(async (targetId: string) => {
+        const requestChatId = chatId
+        if (!requestChatId) {
+            return false
+        }
+        if (messagesRef.current.some(message => message.id === targetId)) {
+            return true
+        }
+        while (
+            loadingMoreRef.current &&
+            activeChatIdRef.current === requestChatId
+        ) {
+            await new Promise(resolve => window.setTimeout(resolve, 40))
+            if (messagesRef.current.some(message => message.id === targetId)) {
+                return true
+            }
+        }
+        if (activeChatIdRef.current !== requestChatId) {
+            return false
+        }
+
+        const requestId = ++paginationRequestIdRef.current
+        let workingMessages = messagesRef.current
+        loadingMoreRef.current = true
+        setIsLoadingMore(true)
+
+        try {
+            while (
+                hasMoreMessagesRef.current &&
+                activeChatIdRef.current === requestChatId &&
+                paginationRequestIdRef.current === requestId
+            ) {
+                const oldestMessage = workingMessages[0]
+                if (!oldestMessage) {
+                    break
+                }
+
+                const container = messagesListRef.current
+                const previousScroll = container
+                    ? {
+                          scrollHeight: container.scrollHeight,
+                          scrollTop: container.scrollTop,
+                      }
+                    : null
+                const olderMessages = await getMessages(requestChatId, {
+                    limit: MESSAGE_PAGE_SIZE,
+                    beforeSentAt: oldestMessage.sent_at,
+                    beforeId: oldestMessage.id,
+                })
+
+                if (
+                    activeChatIdRef.current !== requestChatId ||
+                    paginationRequestIdRef.current !== requestId
+                ) {
+                    return false
+                }
+
+                const existingIds = new Set(
+                    workingMessages.map(message => message.id)
+                )
+                const uniqueOlderMessages = olderMessages.filter(
+                    message => !existingIds.has(message.id)
+                )
+                if (uniqueOlderMessages.length === 0) {
+                    hasMoreMessagesRef.current = false
+                    setHasMoreMessages(false)
+                    break
+                }
+
+                workingMessages = [...uniqueOlderMessages, ...workingMessages]
+                messagesRef.current = workingMessages
+                if (previousScroll) {
+                    pendingScrollAdjustmentRef.current = previousScroll
+                }
+                setMessages(previous => {
+                    const currentIds = new Set(
+                        previous.map(message => message.id)
+                    )
+                    const newMessages = uniqueOlderMessages.filter(
+                        message => !currentIds.has(message.id)
+                    )
+                    return newMessages.length > 0
+                        ? [...newMessages, ...previous]
+                        : previous
+                })
+
+                hasMoreMessagesRef.current =
+                    olderMessages.length >= MESSAGE_PAGE_SIZE
+                setHasMoreMessages(hasMoreMessagesRef.current)
+
+                if (workingMessages.some(message => message.id === targetId)) {
+                    return true
+                }
+            }
+            return false
+        } catch (cause) {
+            if (activeChatIdRef.current === requestChatId) {
+                console.error(cause)
+                setError(errorMessage(cause))
+            }
+            return false
+        } finally {
+            if (paginationRequestIdRef.current === requestId) {
+                loadingMoreRef.current = false
+                setIsLoadingMore(false)
+            }
+        }
+    }, [chatId])
+
     useEffect(() => {
         if (participants.length === 0) {
             return
@@ -403,6 +514,7 @@ export function useChatData({
         hasMoreMessages,
         isLoadingMore,
         handleMessagesScroll,
+        loadMessagesUntil,
         chat,
         participants,
         setParticipants,

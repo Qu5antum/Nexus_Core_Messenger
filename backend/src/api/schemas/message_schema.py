@@ -3,12 +3,23 @@ from uuid import UUID
 from typing import Optional
 from datetime import datetime
 
-from .user_schema import UserOut
+from .user_schema import UserOut, PreviewUserOut
 from .message_attachment_schema import MessageAttachmentResponse
 
 
 class MessageRequest(BaseModel):
 	text: str | None = None
+
+
+class ReplyMessagePreview(BaseModel):
+	id: UUID
+	chat_id: UUID
+	sender_id: UUID
+	sender: PreviewUserOut
+	text: str | None = None
+	attachments: Optional[list[MessageAttachmentResponse]] = None
+
+	model_config = ConfigDict(from_attributes=True)
 
 
 class MessageResponse(BaseModel):
@@ -17,6 +28,8 @@ class MessageResponse(BaseModel):
 	sender_id: UUID
 	text: str | None
 	forwarded_from_message_id: UUID | None
+	reply_to_message_id: Optional[UUID] = None
+	reply_to_message: Optional[ReplyMessagePreview] = None
 	sent_at: datetime
 	edited_at: datetime | None
 	sender: UserOut

@@ -15,6 +15,7 @@ from .helper import Helper
 from src.exception_handlers.file_exception import FileNotFoundException
 from src.redis.redis_service import RedisService
 from src.transactions.unit_of_work import UnitOfWork
+from src.core.config import settings
 
 logger = logging.getLogger("user")
 
@@ -75,7 +76,7 @@ class UserService:
         await self.redis.set(
             cache_key,
             response.model_dump_json(),
-            expire_seconds=300
+            expire_seconds=settings.TTL_SECONDS_5_MINUTE
         )
 
         logger.info(f"Successful response of user by id, user_id: {current_user_id}")

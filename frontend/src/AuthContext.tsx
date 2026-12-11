@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react'
 import * as authApi from './api/auth'
+import type { RegisterRequest } from './api/auth'
+import type { ApiDetailResponse } from './api/types'
 import { useNavigate } from 'react-router-dom'
 
 type AuthContextType = {
@@ -9,7 +11,7 @@ type AuthContextType = {
     updateUsername: (username: string) => void
     login: (username: string, password: string) => Promise<void>
     logout: () => void
-    register: (data: any) => Promise<any>
+    register: (data: RegisterRequest) => Promise<ApiDetailResponse>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -76,7 +78,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUsername(newUsername)
     }
 
-    const register = (data: any) => authApi.register(data)
+    const register = (data: RegisterRequest): Promise<ApiDetailResponse> =>
+        authApi.register(data)
     
 
     return (

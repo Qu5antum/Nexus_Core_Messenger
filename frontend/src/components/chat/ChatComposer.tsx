@@ -1,9 +1,11 @@
 import type { ChangeEvent, RefObject } from 'react'
+import type { Message } from './chat.types'
 import { formatFileSize, formatRecordingTime } from './chat.utils'
 
 type ChatComposerProps = {
     text: string
     selectedFile: File | null
+    replyingTo: Message | null
     sending: boolean
     error: string | null
     isRecording: boolean
@@ -16,6 +18,7 @@ type ChatComposerProps = {
     onSend: () => void
     onFileChange: (event: ChangeEvent<HTMLInputElement>) => void
     onRemoveSelectedFile: () => void
+    onCancelReply: () => void
     onStartRecording: () => void
     onStopRecording: () => void
 }
@@ -23,6 +26,7 @@ type ChatComposerProps = {
 export default function ChatComposer({
     text,
     selectedFile,
+    replyingTo,
     sending,
     error,
     isRecording,
@@ -35,6 +39,7 @@ export default function ChatComposer({
     onSend,
     onFileChange,
     onRemoveSelectedFile,
+    onCancelReply,
     onStartRecording,
     onStopRecording,
 }: ChatComposerProps) {
@@ -60,6 +65,22 @@ export default function ChatComposer({
                 hidden
                 onChange={onFileChange}
             />
+
+            {replyingTo && (
+                <div className="reply-composer-preview">
+                    <div className="reply-composer-content">
+                        <strong>
+                            Ответ для {replyingTo.sender.username || replyingTo.sender.phone_number}
+                        </strong>
+                        <span>
+                            {replyingTo.text || replyingTo.attachments[0]?.file_name || 'Вложение'}
+                        </span>
+                    </div>
+                    <button type="button" onClick={onCancelReply} aria-label="Отменить ответ">
+                        ×
+                    </button>
+                </div>
+            )}
 
             {selectedFile && (
                 <div className="selected-file">

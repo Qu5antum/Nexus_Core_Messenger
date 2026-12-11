@@ -11,12 +11,14 @@ from src.database.models import MessageType, Message, MessageAttachment
 from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate, MessagesPaginatedRequest
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
+from src.exception_handlers.bad_request_exception import BadRequestException
 from .helper import Helper
 from src.publisher.chat_publisher import ChatPublisher
 from src.redis.redis_service import RedisService
 from .file_service import FileService
 from .message_attachment_service import MessageAttachmentService
 from src.transactions.unit_of_work import UnitOfWork
+from src.core.config import settings
 
 logger = logging.getLogger("message")
 
@@ -114,7 +116,7 @@ class MessageService:
                         size=size,
                     )
 
-                message = await uow.messages.get_message_with_sender(new_message.id)
+                message = await uow.messages.get_message_with_sender_attachments_reply(new_message.id)
 
                 if not message:
                     logger.error(
@@ -205,7 +207,7 @@ class MessageService:
                     data
                 )
 
-                updated_message = await uow.messages.get_message_with_sender(message_id)
+                updated_message = await uow.messages.get_message_with_sender_attachments_reply(message_id)
                 
                 if not updated_message:
                     raise NotFoundException("Updated message not found")
@@ -390,7 +392,7 @@ class MessageService:
         await self.redis.set(
             cache_key,
             json.dumps(serialized),
-            expire_seconds=300
+            expire_seconds=settings.TTL_SECONDS_5_MINUTE
         )
 
         logger.info(
@@ -429,7 +431,7 @@ class MessageService:
 
                 return validated_data
 
-            message = await uow.messages.get_message_with_sender(message_id)
+            message = await uow.messages.get_message_with_sender_attachments_reply(message_id)
 
             await self.helper.get_participant_or_403(
                 current_user_id,
@@ -441,7 +443,7 @@ class MessageService:
         await self.redis.set(
             cache_key,
             response.model_dump_json(),
-            expire_seconds=300
+            expire_seconds=settings.TTL_SECONDS_5_MINUTE
         )
 
         logger.info(
@@ -586,3 +588,127 @@ class MessageService:
         )
 
         return {"detail": "Message successfully forwarded to chats"}
+
+    async def reply_to_message(
+        self, 
+        chat_id: UUID, 
+        sender_id: UUID,
+        message_id: UUID, 
+        message_create: MessageRequest, 
+        file: UploadFile | None = None
+    ) -> MessageResponse:
+        chat = await self.helper.get_chat_or_404(chat_id)
+
+        await self.helper.get_participant_or_403(
+            sender_id,
+            chat_id
+        )
+
+        message = await self.helper.get_message_or_404(message_id)
+
+        if chat.id != message.chat_id:
+            logger.warning("Message do not belong to this chat, chat id: %s, message id: %s", chat_id, message_id)
+
+            raise BadRequestException("Message do not belong to this chat")
+
+        if not message_create and not file:
+            raise ValueError("Message must contain text or file")
+
+        message_type = MessageType.TEXT
+
+        file_key: str | None = None
+
+        if file:
+            message_type = self._get_message_type(file.content_type)
+
+        try:
+            async with self.uow_factory() as uow:
+                new_message = await uow.messages.create(
+                    text=message_create.text if message_create else None,
+                    sender_id=sender_id,
+                    chat_id=chat_id,
+                    message_type=message_type,
+                    reply_to_message_id=message_id
+                )
+
+                if file:
+                    attachment_id = uuid.uuid4()
+
+                    file_key, size = (
+                        await self.file_service.save_message_file(
+                            chat_id=chat_id,
+                            attachment_id=attachment_id,
+                            file=file,
+                            message_type=message_type.value
+                        )
+                    )
+
+                    await uow.message_attachments.create(
+                        id=attachment_id,
+                        message_id=new_message.id,
+                        file_name=file.filename,
+                        file_key=file_key,
+                        mime_type=file.content_type,
+                        size=size,
+                    )
+
+                message = await uow.messages.get_message_with_sender_attachments_reply(new_message.id)
+
+                if not message:
+                    logger.error(
+                        "Created message not found after commit",
+                        extra={
+                            "message_id": str(new_message.id),
+                            "chat_id": str(chat_id),
+                        },
+                    )
+
+                    raise NotFoundException("Created message not found")
+
+            message_response = MessageResponse.model_validate(message)
+            await self.chat_pub.publish_message_created(message=message_response)
+
+            logger.info(
+                "Message published to redis",
+                extra={
+                    "chat_id": str(chat_id),
+                    "message_id": str(new_message.id)
+                }
+            )
+
+            chat = await uow.chats.get_chat_with_participants(chat_id)
+
+        except (SQLAlchemyError, IntegrityError) as e:
+            logger.error(
+                f"Message not replied, database error: {e}",
+                exc_info=True,
+                extra={
+                    "chat_id": str(chat_id),
+                    "sender_id": str(sender_id)
+                }
+            )
+
+            if file_key:
+                await self.file_service.delete_file(file_key=file_key)
+
+            raise DatabaseException("Message not replied") from e
+
+        if chat:
+            for participant in chat.chat_participants:
+                await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
+
+                logger.info(
+                    "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                    chat_id,
+                    participant.user_id,
+                )
+
+        logger.info(
+            "Message replied in database, Message successful response",
+            extra={
+                "chat_id": str(chat_id),
+                "sender_id": str(sender_id)
+            }
+        )
+
+        return message_response

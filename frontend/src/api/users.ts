@@ -1,51 +1,29 @@
 import api from './client'
+import type { ApiDetailResponse, UserResponse } from './types'
 
-export type User = {
-    id: string
-    username?: string | null
-    phone_number?: string | null
-    description?: string | null
-    avatar?: string | null
-}
+export type User = UserResponse
+export type CurrentUserProfile = UserResponse
 
 export const getUserProfile = async (
     userId: string
-): Promise<User> => {
-    const response = await api.get<User>(
+): Promise<UserResponse> => {
+    const response = await api.get<UserResponse>(
         `/api/user/${userId}/profile`
     )
-
     return response.data
 }
 
-export const getUserAvatar = async (
-    userId: string
-): Promise<string> => {
-    const response = await api.get<Blob>(
-        `/api/user/${userId}/avatar`,
-        {
-            responseType: 'blob',
-        }
-    )
-
+export const getUserAvatar = async (userId: string): Promise<string> => {
+    const response = await api.get<Blob>(`/api/user/${userId}/avatar`, {
+        responseType: 'blob',
+    })
     return URL.createObjectURL(response.data)
 }
 
-export type CurrentUserProfile = {
-    id: string
-    username: string
-    phone_number: string
-    description?: string | null
-}
-
-export const getUserByPhone = (phone: string) => 
-    api.get('/api/user', { params: { phone_number: phone } }).then(r => r.data)
-
-export const getCurrentUserProfile = async (): Promise<CurrentUserProfile> => {
-    const response = await api.get<CurrentUserProfile>('/api/user/profile')
+export const getCurrentUserProfile = async (): Promise<UserResponse> => {
+    const response = await api.get<UserResponse>('/api/user/profile')
     return response.data
 }
-
 
 export type UpdateProfileData = {
     username?: string
@@ -54,21 +32,19 @@ export type UpdateProfileData = {
     avatarFile?: File | null
 }
 
-export const updateProfile = (data: UpdateProfileData) => {
+export const updateProfile = (
+    data: UpdateProfileData
+): Promise<ApiDetailResponse> => {
     const formData = new FormData()
-
     if (data.username !== undefined) {
         formData.append('username', data.username)
     }
-
     if (data.phoneNumber !== undefined) {
         formData.append('phone_number', data.phoneNumber)
     }
-
     if (data.description !== undefined) {
         formData.append('description', data.description)
     }
-
     if (data.avatarFile) {
         formData.append(
             'avatar_upload_file',
@@ -78,23 +54,20 @@ export const updateProfile = (data: UpdateProfileData) => {
     }
 
     return api
-        .patch('/api/user/update/profile', formData)
+        .patch<ApiDetailResponse>('/api/user/update/profile', formData)
         .then(response => response.data)
 }
 
-
 export const getCurrentUserAvatar = async (): Promise<string | null> => {
     try {
-        const response = await api.get('/api/user/avatar', {
+        const response = await api.get<Blob>('/api/user/avatar', {
             responseType: 'blob',
         })
-
         if (!response.data || response.data.size === 0) {
             return null
         }
-
         return URL.createObjectURL(response.data)
-    } catch (error) {
+    } catch {
         return null
     }
 }

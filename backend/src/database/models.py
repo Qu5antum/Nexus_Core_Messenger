@@ -159,7 +159,20 @@ class Message(Base):
         index=True,
         nullable=True,
         default=None
-    ) 
+    )
+
+    reply_to_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+        default=None,
+    )
+
+    reply_to_message: Mapped[Optional["Message"]] = relationship(
+        remote_side="Message.id",
+        foreign_keys=[reply_to_message_id],
+        lazy="raise"
+    )
 
     sent_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

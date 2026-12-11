@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import ChatComposer from './ChatComposer'
 import ChatHeader from './ChatHeader'
@@ -32,10 +32,44 @@ export default function Chat() {
 
 	const { chatId = '' } = useParams()
 	const navigate = useNavigate()
-	const handleParticipantRemoved = useCallback(() => navigate('/'), [navigate])
-	const currentUserId = localStorage.getItem('user_id') || ''
+    const handleParticipantRemoved = useCallback(() => navigate('/'), [navigate])
+    const currentUserId = localStorage.getItem('user_id') || ''
     const messagesEndRef = useRef<HTMLDivElement>(null)
+    const messageRefs = useRef(new Map<string, HTMLDivElement>())
+    const highlightTimerRef = useRef<number | null>(null)
+    const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null)
+    const [pendingJumpId, setPendingJumpId] = useState<string | null>(null)
     const [newParticipantPhone, setNewParticipantPhone] = useState('')
+
+    const registerMessageElement = useCallback(
+        (messageId: string, element: HTMLDivElement | null) => {
+            if (element) {
+                messageRefs.current.set(messageId, element)
+            } else {
+                messageRefs.current.delete(messageId)
+            }
+        },
+        []
+    )
+
+    const scrollToMessage = useCallback((messageId: string) => {
+        const element = messageRefs.current.get(messageId)
+        if (!element) {
+            return false
+        }
+
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        setHighlightedMessageId(messageId)
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current)
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+            setHighlightedMessageId(current =>
+                current === messageId ? null : current
+            )
+        }, 1500)
+        return true
+    }, [])
 
     const scrollToBottom = useCallback((smooth = true) => {
         messagesEndRef.current?.scrollIntoView({
@@ -48,6 +82,31 @@ export default function Chat() {
         scrollToBottom,
         navigate,
     })
+    const handleJumpToMessage = useCallback(async (messageId: string) => {
+        if (scrollToMessage(messageId)) {
+            return
+        }
+
+        setPendingJumpId(messageId)
+        const found = await chatData.loadMessagesUntil(messageId)
+        if (!found) {
+            setPendingJumpId(current =>
+                current === messageId ? null : current
+            )
+        }
+    }, [chatData.loadMessagesUntil, scrollToMessage])
+
+    useEffect(() => {
+        if (pendingJumpId && scrollToMessage(pendingJumpId)) {
+            setPendingJumpId(null)
+        }
+    }, [pendingJumpId, chatData.messages, scrollToMessage])
+
+    useEffect(() => () => {
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current)
+        }
+    }, [])
     const scrollToBottomIfNear = useCallback(() => {
         const container = chatData.messagesListRef.current
         if (!container) {
@@ -80,7 +139,8 @@ export default function Chat() {
         chatId,
         currentUserId,
         setMessages: chatData.setMessages,
-			setOnlineUsers: chatData.setOnlineUsers,
+        setSearchResults: messageActions.setSearchResults,
+				setOnlineUsers: chatData.setOnlineUsers,
 			setParticipants: chatData.setParticipants,
 			scrollToBottom: scrollToBottomIfNear,
 			onParticipantRemoved: handleParticipantRemoved,
@@ -157,6 +217,10 @@ export default function Chat() {
             onSaveEdit={() => void messageActions.handleSaveEdit()}
             onCancelEdit={messageActions.handleCancelEdit}
             onStartEdit={messageActions.handleStartEdit}
+            onReplyClick={messageActions.handleStartReply}
+            onJumpToMessage={handleJumpToMessage}
+            onMessageElement={registerMessageElement}
+            highlightedMessageId={highlightedMessageId}
             onDeleteMessage={id =>
                 void messageActions.handleDeleteMessage(id)
             }
@@ -191,6 +255,7 @@ export default function Chat() {
                     <ChatComposer
                         text={messageActions.text}
                         selectedFile={attachments.selectedFile}
+                        replyingTo={messageActions.replyingTo}
                         sending={messageActions.sending}
                         error={chatData.error}
                         isRecording={voiceRecording.isRecording}
@@ -212,6 +277,7 @@ export default function Chat() {
                         onRemoveSelectedFile={
                             attachments.handleRemoveSelectedFile
                         }
+                        onCancelReply={messageActions.handleCancelReply}
                         onStartRecording={() =>
                             void voiceRecording.startRecording()
                         }
