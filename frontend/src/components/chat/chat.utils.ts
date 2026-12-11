@@ -1,5 +1,57 @@
 import type { Message, Participant } from './chat.types'
 
+const normalizeMessageId = (id: string | null | undefined) =>
+    id?.toLowerCase() ?? ''
+
+export const replaceMessageAndReplyPreviews = (
+    messages: Message[],
+    updatedMessage: Message
+): Message[] => {
+    const updatedId = normalizeMessageId(updatedMessage.id)
+
+    return messages.map(message => {
+        if (normalizeMessageId(message.id) === updatedId) {
+            return updatedMessage
+        }
+
+        if (
+            normalizeMessageId(message.reply_to_message_id) !== updatedId ||
+            !message.reply_to_message
+        ) {
+            return message
+        }
+
+        return {
+            ...message,
+            reply_to_message: {
+                ...message.reply_to_message,
+                text: updatedMessage.text,
+                attachments: updatedMessage.attachments,
+                sender: { username: updatedMessage.sender.username },
+            },
+        }
+    })
+}
+
+export const removeMessageAndReplyPreviews = (
+    messages: Message[],
+    deletedMessageId: string
+): Message[] => {
+    const deletedId = normalizeMessageId(deletedMessageId)
+
+    return messages
+        .filter(message => normalizeMessageId(message.id) !== deletedId)
+        .map(message =>
+            normalizeMessageId(message.reply_to_message_id) === deletedId
+                ? {
+                    ...message,
+                    reply_to_message_id: null,
+                    reply_to_message: null,
+                }
+                : message
+        )
+}
+
 export const getParticipantUserId = (
     participant: Participant
 ) => participant.user?.id || participant.user_id

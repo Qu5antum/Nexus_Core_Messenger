@@ -8,7 +8,11 @@ import {
     sendMessage,
 } from '../../api/messages'
 import type { Message } from './chat.types'
-import { errorMessage } from './chat.utils'
+import {
+    errorMessage,
+    removeMessageAndReplyPreviews,
+    replaceMessageAndReplyPreviews,
+} from './chat.utils'
 
 type UseChatMessagesOptions = {
     chatId: string
@@ -137,18 +141,13 @@ export function useChatMessages({
                 newText
             )
             setMessages(previous =>
-                previous.map(message =>
-                    message.id === editingMessageId
-                        ? updatedMessage
-                        : message
-                )
+                replaceMessageAndReplyPreviews(previous, updatedMessage)
             )
             setSearchResults(previous =>
-                previous.map(message =>
-                    message.id === editingMessageId
-                        ? updatedMessage
-                        : message
-                )
+                replaceMessageAndReplyPreviews(previous, updatedMessage)
+            )
+            setReplyingTo(previous =>
+                previous?.id === updatedMessage.id ? updatedMessage : previous
             )
             handleCancelEdit()
         } catch (cause) {
@@ -171,10 +170,13 @@ export function useChatMessages({
             setError(null)
             await deleteMessage(chatId, messageId)
             setMessages(previous =>
-                previous.filter(message => message.id !== messageId)
+                removeMessageAndReplyPreviews(previous, messageId)
             )
             setSearchResults(previous =>
-                previous.filter(message => message.id !== messageId)
+                removeMessageAndReplyPreviews(previous, messageId)
+            )
+            setReplyingTo(previous =>
+                previous?.id === messageId ? null : previous
             )
         } catch (cause) {
             console.error(cause)
@@ -232,6 +234,7 @@ export function useChatMessages({
         searchText,
         setSearchText,
         searchResults,
+        setSearchResults,
         searchLoading,
         isSearching,
         setIsSearching,
