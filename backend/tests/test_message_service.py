@@ -15,6 +15,7 @@ from src.api.schemas.message_schema import (
 )
 from src.database.models import MessageType
 from src.exception_handlers.access_denied_exception import AccessDeniedException
+from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.message_service import MessageService
@@ -49,6 +50,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     service = MessageService(uow_factory=uow_factory, redis_service=redis)
     service.helper.get_chat_or_404 = AsyncMock()
     service.helper.get_participant_or_403 = AsyncMock()
+    service.helper.get_message_or_404 = AsyncMock()
     return service, redis, uow
 
 
@@ -58,6 +60,7 @@ def make_message_record(
     message_id=None,
     text="hello",
     attachments=None,
+    reply_to_message_id=None,
 ) -> SimpleNamespace:
     chat_id = chat_id or uuid4()
     sender_id = sender_id or uuid4()
@@ -80,6 +83,7 @@ def make_message_record(
         sender_id=sender_id,
         text=text,
         forwarded_from_message_id=None,
+        reply_to_message_id=reply_to_message_id,
         sent_at=sent_at,
         edited_at=None,
         sender=sender,
@@ -282,6 +286,269 @@ async def test_send_message_wraps_database_error_and_removes_saved_file() -> Non
     service.file_service.delete_file.assert_awaited_once_with(file_key=file_key)
     redis.delete.assert_not_awaited()
     uow.chats.get_chat_with_participants.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_to_message_creates_linked_message_publishes_and_invalidates_cache() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    parent_message_id = uuid4()
+    reply_id = uuid4()
+    chat = SimpleNamespace(id=chat_id)
+    parent_message = make_message_record(
+        chat_id=chat_id,
+        message_id=parent_message_id,
+        text="Original message",
+    )
+    reply = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=reply_id,
+        text="My reply",
+        reply_to_message_id=parent_message_id,
+    )
+    participant_user_ids = [sender_id, uuid4()]
+    service.helper.get_chat_or_404.return_value = chat
+    service.helper.get_message_or_404.return_value = parent_message
+    uow.messages.create.return_value = SimpleNamespace(id=reply_id)
+    uow.messages.get_message_with_sender.return_value = reply
+    uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
+        chat_participants=[
+            SimpleNamespace(user_id=user_id)
+            for user_id in participant_user_ids
+        ]
+    )
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    result = await service.reply_to_message(
+        chat_id,
+        sender_id,
+        parent_message_id,
+        MessageRequest(text="My reply"),
+    )
+
+    assert result.id == reply_id
+    assert result.reply_to_message_id == parent_message_id
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        sender_id,
+        chat_id,
+    )
+    service.helper.get_message_or_404.assert_awaited_once_with(parent_message_id)
+    uow.messages.create.assert_awaited_once_with(
+        text="My reply",
+        sender_id=sender_id,
+        chat_id=chat_id,
+        message_type=MessageType.TEXT,
+        reply_to_message_id=parent_message_id,
+    )
+    service.chat_pub.publish_message_created.assert_awaited_once_with(
+        message=result
+    )
+    assert redis.delete.await_args_list == [
+        call(service._get_messages_by_chat_cache_key(user_id, chat_id))
+        for user_id in participant_user_ids
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reply_to_message_saves_attachment_and_keeps_reply_reference() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    parent_message_id = uuid4()
+    reply_id = uuid4()
+    parent_message = make_message_record(
+        chat_id=chat_id,
+        message_id=parent_message_id,
+    )
+    reply = make_message_record(
+        chat_id=chat_id,
+        sender_id=sender_id,
+        message_id=reply_id,
+        text=None,
+        reply_to_message_id=parent_message_id,
+    )
+    upload = SimpleNamespace(filename="reply.png", content_type="image/png")
+    file_key = "chat-files/reply.png"
+    service.helper.get_chat_or_404.return_value = SimpleNamespace(id=chat_id)
+    service.helper.get_message_or_404.return_value = parent_message
+    uow.messages.create.return_value = SimpleNamespace(id=reply_id)
+    uow.messages.get_message_with_sender.return_value = reply
+    uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
+        chat_participants=[]
+    )
+    service.file_service.save_message_file = AsyncMock(
+        return_value=(file_key, 512)
+    )
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    result = await service.reply_to_message(
+        chat_id,
+        sender_id,
+        parent_message_id,
+        MessageRequest(text=None),
+        file=upload,
+    )
+
+    assert result.reply_to_message_id == parent_message_id
+    uow.messages.create.assert_awaited_once_with(
+        text=None,
+        sender_id=sender_id,
+        chat_id=chat_id,
+        message_type=MessageType.IMAGE,
+        reply_to_message_id=parent_message_id,
+    )
+    service.file_service.save_message_file.assert_awaited_once()
+    save_kwargs = service.file_service.save_message_file.await_args.kwargs
+    assert save_kwargs["chat_id"] == chat_id
+    assert save_kwargs["file"] is upload
+    assert save_kwargs["message_type"] == MessageType.IMAGE.value
+    attachment_kwargs = uow.message_attachments.create.await_args.kwargs
+    assert attachment_kwargs == {
+        "id": save_kwargs["attachment_id"],
+        "message_id": reply_id,
+        "file_name": "reply.png",
+        "file_key": file_key,
+        "mime_type": "image/png",
+        "size": 512,
+    }
+    service.chat_pub.publish_message_created.assert_awaited_once_with(
+        message=result
+    )
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_to_message_rejects_parent_from_another_chat() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    parent_message_id = uuid4()
+    service.helper.get_chat_or_404.return_value = SimpleNamespace(id=chat_id)
+    service.helper.get_message_or_404.return_value = make_message_record(
+        chat_id=uuid4(),
+        message_id=parent_message_id,
+    )
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    with pytest.raises(BadRequestException, match="Message do not belong to this chat"):
+        await service.reply_to_message(
+            chat_id,
+            sender_id,
+            parent_message_id,
+            MessageRequest(text="Reply"),
+        )
+
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        sender_id,
+        chat_id,
+    )
+    service.helper.get_message_or_404.assert_awaited_once_with(parent_message_id)
+    service.uow_factory.assert_not_called()
+    uow.messages.create.assert_not_awaited()
+    service.chat_pub.publish_message_created.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_to_message_propagates_parent_message_not_found() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    parent_message_id = uuid4()
+    service.helper.get_chat_or_404.return_value = SimpleNamespace(id=chat_id)
+    service.helper.get_message_or_404.side_effect = NotFoundException(
+        "Message not found"
+    )
+
+    with pytest.raises(NotFoundException, match="Message not found"):
+        await service.reply_to_message(
+            chat_id,
+            sender_id,
+            parent_message_id,
+            MessageRequest(text="Reply"),
+        )
+
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        sender_id,
+        chat_id,
+    )
+    service.helper.get_message_or_404.assert_awaited_once_with(parent_message_id)
+    service.uow_factory.assert_not_called()
+    uow.messages.create.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_to_message_checks_membership_before_loading_parent_message() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    service.helper.get_chat_or_404.return_value = SimpleNamespace(id=chat_id)
+    service.helper.get_participant_or_403.side_effect = AccessDeniedException(
+        "User not participant in chat"
+    )
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.reply_to_message(
+            chat_id,
+            sender_id,
+            uuid4(),
+            MessageRequest(text="Reply"),
+        )
+
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_participant_or_403.assert_awaited_once_with(
+        sender_id,
+        chat_id,
+    )
+    service.helper.get_message_or_404.assert_not_awaited()
+    service.uow_factory.assert_not_called()
+    uow.messages.create.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_to_message_wraps_database_error_and_removes_saved_file() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    sender_id = uuid4()
+    parent_message_id = uuid4()
+    file_key = "chat-files/reply-failed.png"
+    upload = SimpleNamespace(
+        filename="reply-failed.png",
+        content_type="image/png",
+    )
+    service.helper.get_chat_or_404.return_value = SimpleNamespace(id=chat_id)
+    service.helper.get_message_or_404.return_value = make_message_record(
+        chat_id=chat_id,
+        message_id=parent_message_id,
+    )
+    uow.messages.create.return_value = SimpleNamespace(id=uuid4())
+    uow.message_attachments.create.side_effect = SQLAlchemyError(
+        "attachment insert failed"
+    )
+    service.file_service.save_message_file = AsyncMock(
+        return_value=(file_key, 256)
+    )
+    service.file_service.delete_file = AsyncMock()
+    service.chat_pub.publish_message_created = AsyncMock()
+
+    with pytest.raises(DatabaseException, match="Message not replied"):
+        await service.reply_to_message(
+            chat_id,
+            sender_id,
+            parent_message_id,
+            MessageRequest(text=None),
+            file=upload,
+        )
+
+    service.file_service.delete_file.assert_awaited_once_with(file_key=file_key)
+    service.chat_pub.publish_message_created.assert_not_awaited()
+    uow.chats.get_chat_with_participants.assert_not_awaited()
+    redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
