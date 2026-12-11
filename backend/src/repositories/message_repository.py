@@ -77,13 +77,14 @@ class MessageRepository(BaseRepository):
 
         return result.scalars().all()
 
-    async def get_message_with_sender(self, message_id: UUID) -> Optional[Message]:
+    async def get_message_with_sender_attachments_reply(self, message_id: UUID) -> Optional[Message]:
         result = await self.session.execute(
             select(self.model)
             .options(
                 selectinload(self.model.sender),
                 selectinload(self.model.attachments),
-                selectinload(self.model.reply_to_message).selectinload(self.model.sender)
+                selectinload(self.model.reply_to_message).selectinload(self.model.sender),
+                selectinload(self.model.reply_to_message).selectinload(self.model.attachments),
             )
             .where(self.model.id == message_id)
         )

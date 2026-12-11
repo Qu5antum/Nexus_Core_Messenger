@@ -16,7 +16,8 @@ class ReplyMessagePreview(BaseModel):
 	chat_id: UUID
 	sender_id: UUID
 	sender: PreviewUserOut
-	text: str
+	text: str | None = None
+	attachments: Optional[list[MessageAttachmentResponse]] = None
 
 	model_config = ConfigDict(from_attributes=True)
 

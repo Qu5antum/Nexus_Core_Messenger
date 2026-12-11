@@ -56,3 +56,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 
 /* Older-message pagination status. */
 .older-messages-status{align-self:center;flex:0 0 auto;margin:0 0 2px;padding:6px 11px;border:1px solid #e1eaf6;border-radius:999px;background:rgba(255,255,255,.9);color:#7a899e;font-size:.72rem;line-height:1.2;text-align:center}
+
+.reply-attachment-image{display:block;width:auto;max-width:min(180px,100%);max-height:112px;margin-top:3px;border-radius:7px;object-fit:cover}.reply-attachment-link{width:fit-content;max-width:100%;overflow:hidden;color:var(--accent);font-size:.74rem;text-overflow:ellipsis;white-space:nowrap}

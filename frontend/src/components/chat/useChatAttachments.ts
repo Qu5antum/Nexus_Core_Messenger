@@ -22,7 +22,10 @@ export function useChatAttachments(chatId: string, messages: Message[]) {
             const uniqueAttachments = Array.from(
                 new Map(
                     messages
-                        .flatMap(message => message.attachments || [])
+                        .flatMap(message => [
+                            ...(message.attachments || []),
+                            ...(message.reply_to_message?.attachments || []),
+                        ])
                         .map(attachment => [attachment.id, attachment])
                 ).values()
             )

@@ -116,7 +116,7 @@ class MessageService:
                         size=size,
                     )
 
-                message = await uow.messages.get_message_with_sender(new_message.id)
+                message = await uow.messages.get_message_with_sender_attachments_reply(new_message.id)
 
                 if not message:
                     logger.error(
@@ -207,7 +207,7 @@ class MessageService:
                     data
                 )
 
-                updated_message = await uow.messages.get_message_with_sender(message_id)
+                updated_message = await uow.messages.get_message_with_sender_attachments_reply(message_id)
                 
                 if not updated_message:
                     raise NotFoundException("Updated message not found")
@@ -431,7 +431,7 @@ class MessageService:
 
                 return validated_data
 
-            message = await uow.messages.get_message_with_sender(message_id)
+            message = await uow.messages.get_message_with_sender_attachments_reply(message_id)
 
             await self.helper.get_participant_or_403(
                 current_user_id,
@@ -652,7 +652,7 @@ class MessageService:
                         size=size,
                     )
 
-                message = await uow.messages.get_message_with_sender(new_message.id)
+                message = await uow.messages.get_message_with_sender_attachments_reply(new_message.id)
 
                 if not message:
                     logger.error(

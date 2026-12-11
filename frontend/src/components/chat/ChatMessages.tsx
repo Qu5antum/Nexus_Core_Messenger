@@ -203,9 +203,46 @@ export default function ChatMessages({
                                 <strong>
                                     {message.reply_to_message.sender.username}
                                 </strong>
-                                <span>
-                                    {message.reply_to_message.text || 'Вложение'}
-                                </span>
+                                {message.reply_to_message.text && (
+                                    <span>{message.reply_to_message.text}</span>
+                                )}
+                                {message.reply_to_message.attachments?.map(
+                                    attachment => {
+                                        const url = attachmentUrls[attachment.id]
+                                        if (
+                                            attachment.mime_type.startsWith('image/') &&
+                                            url
+                                        ) {
+                                            return (
+                                                <img
+                                                    key={attachment.id}
+                                                    src={url}
+                                                    alt={attachment.file_name}
+                                                    className="reply-attachment-image"
+                                                />
+                                            )
+                                        }
+
+                                        return url ? (
+                                            <a
+                                                key={attachment.id}
+                                                className="reply-attachment-link"
+                                                href={url}
+                                                download={attachment.file_name}
+                                            >
+                                                {attachment.file_name}
+                                            </a>
+                                        ) : (
+                                            <span key={attachment.id}>
+                                                Загрузка: {attachment.file_name}
+                                            </span>
+                                        )
+                                    }
+                                )}
+                                {!message.reply_to_message.text &&
+                                    !message.reply_to_message.attachments?.length && (
+                                        <span>Вложение</span>
+                                    )}
                             </div>
                         )}
 

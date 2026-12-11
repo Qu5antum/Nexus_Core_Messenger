@@ -18,7 +18,8 @@ export type ReplyMessagePreviewResponse = {
     chat_id: string
     sender_id: string
     sender: Pick<UserResponse, 'username'>
-    text: string
+    text?: string | null
+    attachments?: MessageAttachmentResponse[] | null
 }
 
 export type MessageAttachmentResponse = {
