@@ -157,6 +157,7 @@ export default function Chat() {
             onSaveEdit={() => void messageActions.handleSaveEdit()}
             onCancelEdit={messageActions.handleCancelEdit}
             onStartEdit={messageActions.handleStartEdit}
+            onReplyClick={messageActions.handleStartReply}
             onDeleteMessage={id =>
                 void messageActions.handleDeleteMessage(id)
             }
@@ -191,6 +192,7 @@ export default function Chat() {
                     <ChatComposer
                         text={messageActions.text}
                         selectedFile={attachments.selectedFile}
+                        replyingTo={messageActions.replyingTo}
                         sending={messageActions.sending}
                         error={chatData.error}
                         isRecording={voiceRecording.isRecording}
@@ -212,6 +214,7 @@ export default function Chat() {
                         onRemoveSelectedFile={
                             attachments.handleRemoveSelectedFile
                         }
+                        onCancelReply={messageActions.handleCancelReply}
                         onStartRecording={() =>
                             void voiceRecording.startRecording()
                         }

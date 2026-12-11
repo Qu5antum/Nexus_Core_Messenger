@@ -30,6 +30,7 @@ type ChatMessagesProps = {
     onSaveEdit: () => void
     onCancelEdit: () => void
     onStartEdit: (message: Message) => void
+    onReplyClick: (message: Message) => void
     onDeleteMessage: (id: string) => void
     onForwardClick: (message: Message) => void
 }
@@ -58,6 +59,7 @@ export default function ChatMessages({
     onSaveEdit,
     onCancelEdit,
     onStartEdit,
+    onReplyClick,
     onDeleteMessage,
     onForwardClick
 }: ChatMessagesProps) {
@@ -196,6 +198,17 @@ export default function ChatMessages({
                             </div>
                         )}
 
+                        {message.reply_to_message && (
+                            <div className="message-reply-preview">
+                                <strong>
+                                    {message.reply_to_message.sender.username}
+                                </strong>
+                                <span>
+                                    {message.reply_to_message.text || 'Вложение'}
+                                </span>
+                            </div>
+                        )}
+
                         {message.text && (
                             <div className="message-bubble">
                                 {message.text}
@@ -228,8 +241,15 @@ export default function ChatMessages({
                             </div>
                         )}
 
-                        {isMine && (
-                            <div className="message-actions">
+                        <div className="message-actions">
+                            <button
+                                type="button"
+                                onClick={() => onReplyClick(message)}
+                            >
+                                Ответить
+                            </button>
+                            {isMine && (
+                                <>
                                 {message.text && (
                                     <button
                                         type="button"
@@ -249,8 +269,9 @@ export default function ChatMessages({
                                         ? 'Удаление...'
                                         : 'Удалить'}
                                 </button>
-                            </div>
-                        )}
+                                </>
+                            )}
+                        </div>
                     </>
                 )}
                 <div className="message-forward-action">

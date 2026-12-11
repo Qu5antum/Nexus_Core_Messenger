@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import {
     deleteMessage,
     editMessage,
+    replyToMessage as replyToMessageApi,
     searchMessages,
     sendMessage,
 } from '../../api/messages'
@@ -29,6 +30,7 @@ export function useChatMessages({
     scrollToBottom,
 }: UseChatMessagesOptions) {
     const [text, setText] = useState('')
+    const [replyingTo, setReplyingTo] = useState<Message | null>(null)
     const [sending, setSending] = useState(false)
     const [editingMessageId, setEditingMessageId] = useState<
         string | null
@@ -43,6 +45,10 @@ export function useChatMessages({
     const [searchLoading, setSearchLoading] = useState(false)
     const [isSearching, setIsSearching] = useState(false)
 
+    useEffect(() => {
+        setReplyingTo(null)
+    }, [chatId])
+
     const handleSend = async () => {
         if (!chatId || (!text.trim() && !selectedFile)) {
             return
@@ -55,17 +61,25 @@ export function useChatMessages({
             setText('')
             setSelectedFile(null)
 
-            const data = await sendMessage(
-                chatId,
-                textToSend || undefined,
-                fileToSend || undefined
-            )
+            const data = replyingTo
+                ? await replyToMessageApi(
+                      chatId,
+                      replyingTo.id,
+                      textToSend || undefined,
+                      fileToSend || undefined
+                  )
+                : await sendMessage(
+                      chatId,
+                      textToSend || undefined,
+                      fileToSend || undefined
+                  )
             setMessages(previous => {
                 if (previous.some(message => message.id === data.id)) {
                     return previous
                 }
                 return [...previous, data]
             })
+            setReplyingTo(null)
             window.setTimeout(scrollToBottom, 50)
         } catch (cause) {
             console.error(cause)
@@ -73,6 +87,15 @@ export function useChatMessages({
         } finally {
             setSending(false)
         }
+    }
+
+    const handleStartReply = (message: Message) => {
+        setReplyingTo(message)
+        setError(null)
+    }
+
+    const handleCancelReply = () => {
+        setReplyingTo(null)
     }
 
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -199,6 +222,7 @@ export function useChatMessages({
     return {
         text,
         setText,
+        replyingTo,
         sending,
         editingMessageId,
         editingText,
@@ -212,6 +236,8 @@ export function useChatMessages({
         isSearching,
         setIsSearching,
         handleSend,
+        handleStartReply,
+        handleCancelReply,
         handleKeyDown,
         handleStartEdit,
         handleCancelEdit,
