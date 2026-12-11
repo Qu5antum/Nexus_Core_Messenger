@@ -29,7 +29,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
 
     uow.messages = MagicMock()
     uow.messages.create = AsyncMock()
-    uow.messages.get_message_with_sender = AsyncMock()
+    uow.messages.get_message_with_sender_attachments_reply = AsyncMock()
     uow.messages.get_message_with_chat_id_sender_id = AsyncMock()
     uow.messages.get_all_messages_by_chat_id = AsyncMock()
     uow.messages.search_message = AsyncMock()
@@ -111,7 +111,7 @@ async def test_send_message_creates_text_message_publishes_and_invalidates_chat_
         ]
     )
     uow.messages.create.return_value = new_message
-    uow.messages.get_message_with_sender.return_value = message
+    uow.messages.get_message_with_sender_attachments_reply.return_value = message
     uow.chats.get_chat_with_participants.return_value = chat
     service.chat_pub.publish_message_created = AsyncMock()
 
@@ -130,7 +130,7 @@ async def test_send_message_creates_text_message_publishes_and_invalidates_chat_
         chat_id=chat_id,
         message_type=MessageType.TEXT,
     )
-    uow.messages.get_message_with_sender.assert_awaited_once_with(message_id)
+    uow.messages.get_message_with_sender_attachments_reply.assert_awaited_once_with(message_id)
     uow.message_attachments.create.assert_not_awaited()
     service.chat_pub.publish_message_created.assert_awaited_once_with(
         message=result
@@ -160,7 +160,7 @@ async def test_send_message_saves_image_attachment_and_returns_message() -> None
     )
     chat = SimpleNamespace(chat_participants=[])
     uow.messages.create.return_value = new_message
-    uow.messages.get_message_with_sender.return_value = message
+    uow.messages.get_message_with_sender_attachments_reply.return_value = message
     uow.chats.get_chat_with_participants.return_value = chat
     service.file_service.save_message_file = AsyncMock(
         return_value=(file_key, attachment_size)
@@ -247,7 +247,7 @@ async def test_send_message_raises_when_created_message_cannot_be_loaded() -> No
     sender_id = uuid4()
     message_id = uuid4()
     uow.messages.create.return_value = SimpleNamespace(id=message_id)
-    uow.messages.get_message_with_sender.return_value = None
+    uow.messages.get_message_with_sender_attachments_reply.return_value = None
     service.chat_pub.publish_message_created = AsyncMock()
 
     with pytest.raises(NotFoundException, match="Created message not found"):
@@ -312,7 +312,7 @@ async def test_reply_to_message_creates_linked_message_publishes_and_invalidates
     service.helper.get_chat_or_404.return_value = chat
     service.helper.get_message_or_404.return_value = parent_message
     uow.messages.create.return_value = SimpleNamespace(id=reply_id)
-    uow.messages.get_message_with_sender.return_value = reply
+    uow.messages.get_message_with_sender_attachments_reply.return_value = reply
     uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
         chat_participants=[
             SimpleNamespace(user_id=user_id)
@@ -375,7 +375,7 @@ async def test_reply_to_message_saves_attachment_and_keeps_reply_reference() -> 
     service.helper.get_chat_or_404.return_value = SimpleNamespace(id=chat_id)
     service.helper.get_message_or_404.return_value = parent_message
     uow.messages.create.return_value = SimpleNamespace(id=reply_id)
-    uow.messages.get_message_with_sender.return_value = reply
+    uow.messages.get_message_with_sender_attachments_reply.return_value = reply
     uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
         chat_participants=[]
     )
@@ -571,7 +571,7 @@ async def test_edit_message_updates_message_publishes_event_and_invalidates_cach
         text="Updated text",
     )
     uow.messages.get_message_with_chat_id_sender_id.return_value = original_message
-    uow.messages.get_message_with_sender.return_value = updated_message
+    uow.messages.get_message_with_sender_attachments_reply.return_value = updated_message
     uow.chats.get_chat_with_participants.return_value = SimpleNamespace(
         chat_participants=[
             SimpleNamespace(user_id=user_id) for user_id in participant_user_ids
@@ -600,7 +600,7 @@ async def test_edit_message_updates_message_publishes_event_and_invalidates_cach
         original_message,
         {"text": "Updated text"},
     )
-    uow.messages.get_message_with_sender.assert_awaited_once_with(message_id)
+    uow.messages.get_message_with_sender_attachments_reply.assert_awaited_once_with(message_id)
     service.chat_pub.publish_message_updated.assert_awaited_once_with(message=result)
     assert redis.delete.await_args_list == [
         *[
@@ -629,7 +629,7 @@ async def test_edit_message_raises_when_message_does_not_exist() -> None:
         )
 
     uow.messages.update.assert_not_awaited()
-    uow.messages.get_message_with_sender.assert_not_awaited()
+    uow.messages.get_message_with_sender_attachments_reply.assert_not_awaited()
     service.chat_pub.publish_message_updated.assert_not_awaited()
     redis.delete.assert_not_awaited()
 
@@ -646,7 +646,7 @@ async def test_edit_message_raises_when_updated_message_cannot_be_loaded() -> No
         message_id=message_id,
     )
     uow.messages.get_message_with_chat_id_sender_id.return_value = original_message
-    uow.messages.get_message_with_sender.return_value = None
+    uow.messages.get_message_with_sender_attachments_reply.return_value = None
     service.chat_pub.publish_message_updated = AsyncMock()
 
     with pytest.raises(NotFoundException, match="Updated message not found"):
