@@ -10,7 +10,7 @@ type Chat = {
     is_group?: boolean
     last_message?: string | null
     last_message_time?: string | null
-    unread_count: number
+    unread_count?: number
 }
 
 

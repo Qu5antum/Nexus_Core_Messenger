@@ -1,17 +1,6 @@
 import api from './client'
-
-export type UserResponse = {
-    id: string
-    username: string
-    phone_number: string
-    is_active: boolean
-    description: string | null
-    avatar_url: string | null
-    last_seen_at: string | null
-    is_online: boolean
-    created_at: string
-    updated_at: string | null
-}
+import type { ApiDetailResponse, UserResponse } from './types'
+export type { ApiDetailResponse, UserResponse } from './types'
 
 export type ReplyMessagePreviewResponse = {
     id: string
@@ -32,7 +21,6 @@ export type MessageAttachmentResponse = {
     duration: number | null
 }
 
-/** Backend MessageResponse from message_schema.py. */
 export type MessageApiResponse = {
     id: string
     chat_id: string
@@ -45,10 +33,6 @@ export type MessageApiResponse = {
     edited_at: string | null
     sender: UserResponse
     attachments: MessageAttachmentResponse[]
-}
-
-export type ApiDetailResponse = {
-    detail: string
 }
 
 export type ForwardMessageRequest = {
