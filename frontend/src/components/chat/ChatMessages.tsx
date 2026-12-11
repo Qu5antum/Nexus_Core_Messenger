@@ -31,6 +31,9 @@ type ChatMessagesProps = {
     onCancelEdit: () => void
     onStartEdit: (message: Message) => void
     onReplyClick: (message: Message) => void
+    onJumpToMessage: (messageId: string) => void
+    onMessageElement: (messageId: string, element: HTMLDivElement | null) => void
+    highlightedMessageId: string | null
     onDeleteMessage: (id: string) => void
     onForwardClick: (message: Message) => void
 }
@@ -60,6 +63,9 @@ export default function ChatMessages({
     onCancelEdit,
     onStartEdit,
     onReplyClick,
+    onJumpToMessage,
+    onMessageElement,
+    highlightedMessageId,
     onDeleteMessage,
     onForwardClick
 }: ChatMessagesProps) {
@@ -150,7 +156,10 @@ export default function ChatMessages({
         return (
             <div
                 key={message.id}
-                className={`message-item ${isMine ? 'mine' : ''}`}
+                ref={mode === 'list'
+                    ? element => onMessageElement(message.id, element)
+                    : undefined}
+                className={`message-item ${isMine ? 'mine' : ''} ${highlightedMessageId === message.id ? 'highlighted' : ''}`}
             >
                 <div className="message-author">{senderName}</div>
                 {isEditing ? (
@@ -199,7 +208,14 @@ export default function ChatMessages({
                         )}
 
                         {message.reply_to_message && (
-                            <div className="message-reply-preview">
+                            <button
+                                type="button"
+                                className="message-reply-preview"
+                                onClick={() =>
+                                    onJumpToMessage(message.reply_to_message!.id)
+                                }
+                                title="Перейти к исходному сообщению"
+                            >
                                 <strong>
                                     {message.reply_to_message.sender.username}
                                 </strong>
@@ -224,14 +240,12 @@ export default function ChatMessages({
                                         }
 
                                         return url ? (
-                                            <a
+                                            <span
                                                 key={attachment.id}
                                                 className="reply-attachment-link"
-                                                href={url}
-                                                download={attachment.file_name}
                                             >
                                                 {attachment.file_name}
-                                            </a>
+                                            </span>
                                         ) : (
                                             <span key={attachment.id}>
                                                 Загрузка: {attachment.file_name}
@@ -243,7 +257,7 @@ export default function ChatMessages({
                                     !message.reply_to_message.attachments?.length && (
                                         <span>Вложение</span>
                                     )}
-                            </div>
+                            </button>
                         )}
 
                         {message.text && (
