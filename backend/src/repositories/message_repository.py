@@ -43,6 +43,7 @@ class MessageRepository(BaseRepository):
             .options(
                 selectinload(self.model.sender),
                 selectinload(self.model.attachments),
+                selectinload(self.model.reply_to_message).selectinload(self.model.sender)
             )
             .join(
                 ChatParticipant,
@@ -81,7 +82,8 @@ class MessageRepository(BaseRepository):
             select(self.model)
             .options(
                 selectinload(self.model.sender),
-                selectinload(self.model.attachments)
+                selectinload(self.model.attachments),
+                selectinload(self.model.reply_to_message).selectinload(self.model.sender)
             )
             .where(self.model.id == message_id)
         )

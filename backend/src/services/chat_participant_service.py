@@ -15,6 +15,7 @@ from src.redis.redis_service import RedisService
 from src.websocket.connectoin_manager import ConnectionManager
 from src.transactions.unit_of_work import UnitOfWork
 from src.publisher.chat_publisher import ChatPublisher
+from src.core.config import settings
 
 logger = logging.getLogger("chat_participant")
 
@@ -238,7 +239,7 @@ class ChatParticipantService:
 		await self.redis.set(
 			cache_key,
 			json.dumps(serialized),
-			expire_seconds=300,
+			expire_seconds=settings.TTL_SECONDS_5_MINUTE,
 		)
 
 		logger.info(
