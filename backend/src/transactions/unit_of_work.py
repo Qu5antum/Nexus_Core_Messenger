@@ -8,6 +8,7 @@ from src.repositories.chat_participant_repository import ChatParticipantReposito
 from src.repositories.message_repository import MessageRepository
 from src.repositories.message_attachment_repository import MessageAttachmentRepository
 from src.repositories.user_repository import UserRepository
+from src.repositories.user_contact_repository import UserContactRepository
 
 
 class AbstractUnitOfWork(ABC):
@@ -47,6 +48,7 @@ class UnitOfWork(AbstractUnitOfWork):
         self.messages = MessageRepository(self.session)
         self.message_attachments = MessageAttachmentRepository(self.session)
         self.users = UserRepository(self.session)
+        self.user_contacts = UserContactRepository(self.session)
         return self
 
     async def __aexit__(

@@ -43,7 +43,12 @@ async def add_participant_to_group_chat(
     )
 
 
-@chat_participant_route.get("/chat/{chat_id}/participant/search", dependencies=[Depends(limit_chat_participant)], status_code=200)
+@chat_participant_route.get(
+    "/chat/{chat_id}/participant/search", 
+    dependencies=[Depends(limit_chat_participant)], 
+    response_model=list[ChatParticipantResponse],
+    status_code=200
+)
 async def search_participants_in_chat(
     chat_id: UUID,
     username: str,

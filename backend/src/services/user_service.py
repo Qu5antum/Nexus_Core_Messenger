@@ -7,7 +7,7 @@ from pathlib import Path
 import json
 from typing import Callable
 
-from src.api.schemas.user_schema import UserOut, UserUpdate
+from src.api.schemas.user_schema import UserOut, UserUpdate, CurrentUserOut
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.file_service import FileService
@@ -59,7 +59,7 @@ class UserService:
 
         return response
 
-    async def get_current_user_profile(self, current_user_id: UUID) -> UserOut:
+    async def get_current_user_profile(self, current_user_id: UUID) -> CurrentUserOut:
         cache_key = self._get_user_profile_by_id_cache_key(current_user_id)
 
         cached_data = await self.redis.get(cache_key)

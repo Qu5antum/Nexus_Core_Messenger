@@ -1,4 +1,4 @@
-from pydantic import BaseModel, SecretStr, ConfigDict
+from pydantic import BaseModel, SecretStr, ConfigDict, EmailStr
 from uuid import UUID
 from datetime import datetime
 from typing import Optional
@@ -29,9 +29,24 @@ class UserOut(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CurrentUserOut(BaseModel):
+    id: UUID
+    username: str
+    phone_number: str
+    email: EmailStr | None = None
+    is_active: bool
+    description: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class UserUpdate(BaseModel):
     username: Optional[str] = None
     phone_number: Optional[str] = None
+    email: Optional[EmailStr] = None
     description: Optional[str] = None
 
 

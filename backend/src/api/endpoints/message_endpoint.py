@@ -130,7 +130,12 @@ async def forward_message(
         message_id=message_id
     )
 
-@message_route.post("/chat/{chat_id}/message/{message_id}/reply", dependencies=[Depends(limit_message)], status_code=201)
+@message_route.post(
+    "/chat/{chat_id}/message/{message_id}/reply", 
+    dependencies=[Depends(limit_message)], 
+    response_model=MessageResponse,
+    status_code=201
+)
 async def reply_to_message(
     chat_id: UUID,
     message_id: UUID,

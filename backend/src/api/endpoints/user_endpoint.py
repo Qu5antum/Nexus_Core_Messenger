@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, UploadFile, Form, File, Request
 from uuid import UUID
 from typing import Callable
+from pydantic import EmailStr
 
 from src.services.user_service import UserService
-from src.api.schemas.user_schema import UserOut, UserUpdate
+from src.api.schemas.user_schema import UserOut, UserUpdate, CurrentUserOut
 from src.database.models import User, UserRole
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
@@ -28,7 +29,7 @@ async def get_user_service(
     return UserService(uow_factory=uow_factory, redis_service=redis_service)
 
 
-@user_route.get("/user/profile", response_model=UserOut, status_code=200)
+@user_route.get("/user/profile", response_model=CurrentUserOut, status_code=200)
 async def get_current_user_profile(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     user_service: UserService = Depends(get_user_service)
@@ -40,6 +41,7 @@ async def get_current_user_profile(
 async def update_profile(
     username: str | None = Form(None),
     phone_number: str | None = Form(None),
+    email: EmailStr | None = Form(None),
     description: str | None = Form(None),
     avatar_upload_file: UploadFile | None = File(None),
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
@@ -48,6 +50,7 @@ async def update_profile(
     user_update = UserUpdate(
         username=username,
         phone_number=phone_number,
+        email=email,
         description=description,
     )
 
