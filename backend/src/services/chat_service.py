@@ -44,19 +44,21 @@ class ChatService:
 	def _get_common_chats_of_user_cache_key(user_id: UUID) -> str:
 		return f"common_chats:{user_id}"
 
-	async def create_private_chat(self, phone_number: str, current_user_id: UUID) -> ChatResponse:
+	async def create_private_chat(self, contact_id: UUID, current_user_id: UUID) -> ChatResponse:
+		user_id: UUID | None = None
 		try:
 			async with self.uow_factory() as uow:
-				user_id = await uow.users.get_user_id_by_phone_number(phone_number=phone_number)
+				user_id = await uow.user_contacts.get_user_id_by_contact_id(contact_id, current_user_id)
 
 				if not user_id:
 					logger.warning(
-						"User not found by phone number",
-						extra={"phone_number": phone_number},
+						"Contact not found for user, contact_id=%s, owner_id=%s",
+						contact_id,
+						current_user_id,
 					)
 
-					raise NotFoundException("User not found")
-
+					raise NotFoundException("Contact not found")
+				
 				if user_id == current_user_id:
 					logger.warning(
 						"User can't create private chat for yourself",
@@ -65,13 +67,13 @@ class ChatService:
 
 					raise BadRequestException("User can't create private chat for yourself")
 
-				chat_participant = await uow.chat_participants.get_private_chat_of_two_user(
+				chat = await uow.chat_participants.get_private_chat_of_two_user(
 					user_id=user_id,
 					current_user_id=current_user_id,
 				)
 
-				if chat_participant and not chat_participant.is_group:
-					chat = await uow.chats.get(id=chat_participant.id)
+				if chat and not chat.is_group:
+					chat = await uow.chats.get(id=chat.id)
 
 					logger.info("Private chat already exists between these users")
 
@@ -91,11 +93,11 @@ class ChatService:
 
 		except (SQLAlchemyError, IntegrityError) as e:
 			logger.error(
-				f"Database Error: {e}",
-				exc_info=True,
-				extra={
-					"to_user": str(phone_number),
-					"current_user": str(current_user_id),
+					f"Database Error: {e}",
+					exc_info=True,
+					extra={
+						"to_user": str(user_id) if user_id else None,
+						"current_user": str(current_user_id),
 				},
 			)
 			

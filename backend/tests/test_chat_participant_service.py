@@ -29,6 +29,8 @@ def make_chat_participant_service() -> tuple[
 
     uow.users = MagicMock()
     uow.users.get_user_by_phone_number = AsyncMock()
+    uow.user_contacts = MagicMock()
+    uow.user_contacts.get_user_id_by_contact_id = AsyncMock()
     uow.chat_participants = MagicMock()
     uow.chat_participants.check_is_participant_in_chat = AsyncMock()
     uow.chat_participants.get_participants = AsyncMock()
@@ -519,17 +521,17 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    phone_number = "+15550000002"
+    contact_id = uuid4()
     user = make_user()
     service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
     service.helper.get_owner_or_403 = AsyncMock()
-    uow.users.get_user_by_phone_number.return_value = user
+    uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = False
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock()
 
     result = await service.add_participant_to_group_chat(
         chat_id,
-        phone_number,
+        contact_id,
         current_user_id,
     )
 
@@ -539,9 +541,7 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
         current_user_id,
         chat_id,
     )
-    uow.users.get_user_by_phone_number.assert_awaited_once_with(
-        phone_number=phone_number
-    )
+    uow.user_contacts.get_user_id_by_contact_id.assert_awaited_once_with(contact_id)
     uow.chat_participants.check_is_participant_in_chat.assert_awaited_once_with(
         user.id,
         chat_id,
@@ -566,6 +566,7 @@ async def test_add_participant_to_group_chat_rejects_private_chat() -> None:
     service, redis, _, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
+    contact_id = uuid4()
     private_chat = SimpleNamespace(id=chat_id, is_group=False)
     service.helper.get_chat_or_404 = AsyncMock(return_value=private_chat)
     service.helper.get_owner_or_403 = AsyncMock()
@@ -576,7 +577,7 @@ async def test_add_participant_to_group_chat_rejects_private_chat() -> None:
     ):
         await service.add_participant_to_group_chat(
             chat_id,
-            "+15550000002",
+            contact_id,
             current_user_id,
         )
 
@@ -590,6 +591,7 @@ async def test_add_participant_to_group_chat_requires_owner_permission() -> None
     service, redis, _, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
+    contact_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
@@ -600,7 +602,7 @@ async def test_add_participant_to_group_chat_requires_owner_permission() -> None
     with pytest.raises(AccessDeniedException, match="Permission denied"):
         await service.add_participant_to_group_chat(
             chat_id,
-            "+15550000002",
+            contact_id,
             current_user_id,
         )
 
@@ -609,27 +611,25 @@ async def test_add_participant_to_group_chat_requires_owner_permission() -> None
 
 
 @pytest.mark.asyncio
-async def test_add_participant_to_group_chat_raises_when_phone_number_is_unknown() -> None:
+async def test_add_participant_to_group_chat_raises_when_contact_is_unknown() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    phone_number = "+15550000009"
+    contact_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
     service.helper.get_owner_or_403 = AsyncMock()
-    uow.users.get_user_by_phone_number.return_value = None
+    uow.user_contacts.get_user_id_by_contact_id.return_value = None
 
-    with pytest.raises(NotFoundException, match="User not found"):
+    with pytest.raises(NotFoundException, match="Contact not found"):
         await service.add_participant_to_group_chat(
             chat_id,
-            phone_number,
+            contact_id,
             current_user_id,
         )
 
-    uow.users.get_user_by_phone_number.assert_awaited_once_with(
-        phone_number=phone_number
-    )
+    uow.user_contacts.get_user_id_by_contact_id.assert_awaited_once_with(contact_id)
     uow.chat_participants.check_is_participant_in_chat.assert_not_awaited()
     uow.chat_participants.create.assert_not_awaited()
     redis.delete.assert_not_awaited()
@@ -640,11 +640,12 @@ async def test_add_participant_to_group_chat_rejects_adding_current_user() -> No
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
+    contact_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
     service.helper.get_owner_or_403 = AsyncMock()
-    uow.users.get_user_by_phone_number.return_value = make_user(current_user_id)
+    uow.user_contacts.get_user_id_by_contact_id.return_value = current_user_id
 
     with pytest.raises(
         AccessDeniedException,
@@ -652,7 +653,7 @@ async def test_add_participant_to_group_chat_rejects_adding_current_user() -> No
     ):
         await service.add_participant_to_group_chat(
             chat_id,
-            "+15550000001",
+            contact_id,
             current_user_id,
         )
 
@@ -666,18 +667,19 @@ async def test_add_participant_to_group_chat_rejects_existing_participant() -> N
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
+    contact_id = uuid4()
     user = make_user()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
     service.helper.get_owner_or_403 = AsyncMock()
-    uow.users.get_user_by_phone_number.return_value = user
+    uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = True
 
     with pytest.raises(BadRequestException, match="User already in the chat"):
         await service.add_participant_to_group_chat(
             chat_id,
-            "+15550000002",
+            contact_id,
             current_user_id,
         )
 
@@ -690,12 +692,13 @@ async def test_add_participant_to_group_chat_wraps_database_error() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
+    contact_id = uuid4()
     user = make_user()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
     service.helper.get_owner_or_403 = AsyncMock()
-    uow.users.get_user_by_phone_number.return_value = user
+    uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = False
     uow.chat_participants.create.side_effect = SQLAlchemyError("insert failed")
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock()
@@ -703,7 +706,7 @@ async def test_add_participant_to_group_chat_wraps_database_error() -> None:
     with pytest.raises(DatabaseException, match="Participant not added in chat"):
         await service.add_participant_to_group_chat(
             chat_id,
-            "+15550000002",
+            contact_id,
             current_user_id,
         )
 
@@ -716,12 +719,13 @@ async def test_add_participant_to_group_chat_succeeds_if_event_publishing_fails(
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
+    contact_id = uuid4()
     user = make_user()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
     service.helper.get_owner_or_403 = AsyncMock()
-    uow.users.get_user_by_phone_number.return_value = user
+    uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = False
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock(
         side_effect=RuntimeError("Redis unavailable")
@@ -729,7 +733,7 @@ async def test_add_participant_to_group_chat_succeeds_if_event_publishing_fails(
 
     result = await service.add_participant_to_group_chat(
         chat_id,
-        "+15550000002",
+        contact_id,
         current_user_id,
     )
 

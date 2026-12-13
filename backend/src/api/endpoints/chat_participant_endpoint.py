@@ -29,16 +29,16 @@ async def get_chat_participant_service(
     return ChatParticipantService(uow_factory=uow_factory, redis_service=redis_service, manager=manager)
 
 
-@chat_participant_route.post("/chat/{chat_id}/add_participant", dependencies=[Depends(limit_chat_participant)], status_code=201)
+@chat_participant_route.post("/chat/{chat_id}/contact/{contact_id}", dependencies=[Depends(limit_chat_participant)], status_code=201)
 async def add_participant_to_group_chat(
     chat_id: UUID,
-    phone_number: str,
+    contact_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
 ):
     return await chat_participant_service.add_participant_to_group_chat(
         chat_id,
-        phone_number,
+        contact_id,
         user.id
     )
 
@@ -62,7 +62,7 @@ async def search_participants_in_chat(
     )
 
 
-@chat_participant_route.delete("/chat/{chat_id}/participant/{participant_id}/remove_participant", dependencies=[Depends(limit_chat_participant)], status_code=200)
+@chat_participant_route.delete("/chat/{chat_id}/participant/{participant_id}", dependencies=[Depends(limit_chat_participant)], status_code=200)
 async def remove_participant(
     chat_id: UUID,
     participant_id: UUID,

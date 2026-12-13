@@ -38,7 +38,7 @@ async def get_user_contact_service(
 
 
 @user_contact_route.post(
-    "/user/contact/create",
+    "/user/contact",
     dependencies=[Depends(limit_user_contact)],
     status_code=201,
 )
@@ -66,7 +66,7 @@ async def get_contacts(
 
 
 @user_contact_route.patch(
-    "/user/contact/{contact_id}/update",
+    "/user/contact/{contact_id}",
     dependencies=[Depends(limit_user_contact)],
     status_code=200,
 )
@@ -84,7 +84,7 @@ async def update_contact(
 
 
 @user_contact_route.delete(
-    "/user/contact/{contact_id}/delete",
+    "/user/contact/{contact_id}",
     dependencies=[Depends(limit_user_contact)],
     status_code=200,
 )
