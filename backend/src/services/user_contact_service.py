@@ -72,7 +72,12 @@ class UserContactService:
     async def update_contact(self, contact_id: UUID, current_user_id: UUID, contact_update: UserContactUpdate) -> dict[str, str]:
         try:
             async with self.uow_factory() as uow:
-                user_contact = await self.helper.get_user_contact_or_404(contact_id)
+                user_contact = await uow.user_contacts.get(contact_id)
+
+                if not user_contact:
+                    logger.warning("User contact not found, %s", contact_id)
+
+                    raise NotFoundException("User contact not found")
 
                 if user_contact.owner_id != current_user_id:
                     logger.warning("User does not have this contact, contact id: %s, current user id: %s", contact_id, current_user_id)
@@ -80,8 +85,7 @@ class UserContactService:
                     raise AccessDeniedException("User does not have this contact")
 
                 data = contact_update.model_dump(
-                    exclude_unset=True,
-                    exclude_none=True
+                    exclude_unset=True
                 )
 
                 await uow.user_contacts.update(user_contact, data)
@@ -106,7 +110,12 @@ class UserContactService:
     async def delete_contact(self, contact_id: UUID, current_user_id: UUID) -> dict[str, str]:
         try:
             async with self.uow_factory() as uow:
-                user_contact = await self.helper.get_user_contact_or_404(contact_id)
+                user_contact = await uow.user_contacts.get(contact_id)
+
+                if not user_contact:
+                    logger.warning("User contact not found, %s", contact_id)
+
+                    raise NotFoundException("User contact not found")
 
                 if user_contact.owner_id != current_user_id:
                     logger.warning("User does not have this contact, contact id: %s, current user id: %s", contact_id, current_user_id)

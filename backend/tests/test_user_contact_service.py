@@ -28,6 +28,7 @@ def make_service() -> tuple[UserContactService, AsyncMock, MagicMock]:
     uow.users.get_user_by_phone_number = AsyncMock()
     uow.user_contacts = MagicMock()
     uow.user_contacts.create = AsyncMock()
+    uow.user_contacts.get = AsyncMock()
     uow.user_contacts.update = AsyncMock()
     uow.user_contacts.delete = AsyncMock()
     uow.user_contacts.get_user_contacts = AsyncMock()
@@ -136,16 +137,38 @@ async def test_update_contact_updates_alias_and_invalidates_cache() -> None:
     contact_id = uuid4()
     owner_id = uuid4()
     user_contact = SimpleNamespace(owner_id=owner_id)
-    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.get.return_value = user_contact
     contact_update = UserContactUpdate(alias=" Work ")
 
     result = await service.update_contact(contact_id, owner_id, contact_update)
 
     assert result == {"detail": "User contact successfuly updated"}
-    service.helper.get_user_contact_or_404.assert_awaited_once_with(contact_id)
+    uow.user_contacts.get.assert_awaited_once_with(contact_id)
     uow.user_contacts.update.assert_awaited_once_with(
         user_contact,
         {"alias": "Work"},
+    )
+    redis.delete.assert_awaited_once_with(f"contact:user:{owner_id}")
+
+
+@pytest.mark.asyncio
+async def test_update_contact_can_clear_alias() -> None:
+    service, redis, uow = make_service()
+    contact_id = uuid4()
+    owner_id = uuid4()
+    user_contact = SimpleNamespace(owner_id=owner_id, alias="Old name")
+    uow.user_contacts.get.return_value = user_contact
+
+    result = await service.update_contact(
+        contact_id,
+        owner_id,
+        UserContactUpdate(alias=None),
+    )
+
+    assert result == {"detail": "User contact successfuly updated"}
+    uow.user_contacts.update.assert_awaited_once_with(
+        user_contact,
+        {"alias": None},
     )
     redis.delete.assert_awaited_once_with(f"contact:user:{owner_id}")
 
@@ -155,9 +178,7 @@ async def test_update_contact_propagates_not_found_without_updating_or_clearing_
     service, redis, uow = make_service()
     contact_id = uuid4()
     owner_id = uuid4()
-    service.helper.get_user_contact_or_404 = AsyncMock(
-        side_effect=NotFoundException("User contact not found")
-    )
+    uow.user_contacts.get.side_effect = NotFoundException("User contact not found")
 
     with pytest.raises(NotFoundException, match="User contact not found"):
         await service.update_contact(
@@ -176,7 +197,7 @@ async def test_update_contact_rejects_contact_owned_by_another_user() -> None:
     contact_id = uuid4()
     owner_id = uuid4()
     user_contact = SimpleNamespace(owner_id=uuid4())
-    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.get.return_value = user_contact
 
     with pytest.raises(AccessDeniedException, match="User does not have this contact"):
         await service.update_contact(
@@ -195,7 +216,7 @@ async def test_update_contact_wraps_database_error() -> None:
     contact_id = uuid4()
     owner_id = uuid4()
     user_contact = SimpleNamespace(owner_id=owner_id)
-    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.get.return_value = user_contact
     uow.user_contacts.update.side_effect = SQLAlchemyError("update failed")
 
     with pytest.raises(DatabaseException, match="Error while updating new contact"):
@@ -214,12 +235,12 @@ async def test_delete_contact_deletes_contact_and_invalidates_cache() -> None:
     contact_id = uuid4()
     owner_id = uuid4()
     user_contact = SimpleNamespace(owner_id=owner_id)
-    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.get.return_value = user_contact
 
     result = await service.delete_contact(contact_id, owner_id)
 
     assert result == {"detail": "User contact successfuly deleted"}
-    service.helper.get_user_contact_or_404.assert_awaited_once_with(contact_id)
+    uow.user_contacts.get.assert_awaited_once_with(contact_id)
     uow.user_contacts.delete.assert_awaited_once_with(user_contact)
     redis.delete.assert_awaited_once_with(f"contact:user:{owner_id}")
 
@@ -229,9 +250,7 @@ async def test_delete_contact_propagates_not_found_without_deleting_or_clearing_
     service, redis, uow = make_service()
     contact_id = uuid4()
     owner_id = uuid4()
-    service.helper.get_user_contact_or_404 = AsyncMock(
-        side_effect=NotFoundException("User contact not found")
-    )
+    uow.user_contacts.get.side_effect = NotFoundException("User contact not found")
 
     with pytest.raises(NotFoundException, match="User contact not found"):
         await service.delete_contact(contact_id, owner_id)
@@ -246,7 +265,7 @@ async def test_delete_contact_rejects_contact_owned_by_another_user() -> None:
     contact_id = uuid4()
     owner_id = uuid4()
     user_contact = SimpleNamespace(owner_id=uuid4())
-    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.get.return_value = user_contact
 
     with pytest.raises(AccessDeniedException, match="User does not have this contact"):
         await service.delete_contact(contact_id, owner_id)
@@ -261,7 +280,7 @@ async def test_delete_contact_wraps_database_error() -> None:
     contact_id = uuid4()
     owner_id = uuid4()
     user_contact = SimpleNamespace(owner_id=owner_id)
-    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.get.return_value = user_contact
     uow.user_contacts.delete.side_effect = SQLAlchemyError("delete failed")
 
     with pytest.raises(DatabaseException, match="Error while deleting new contact"):

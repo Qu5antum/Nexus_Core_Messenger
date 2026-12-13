@@ -1,5 +1,5 @@
 import './App.css'
-import { BrowserRouter, Routes, Route, Outlet, Navigate, Link } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Outlet, Navigate, Link, NavLink } from 'react-router-dom'
 import { AuthProvider, useAuth } from './AuthContext'
 import Login from './pages/Login'
 import Register from './pages/Register'
@@ -9,6 +9,7 @@ import RequireAuth from './components/RequireAuth'
 import UserProfile from './pages/UserProfile'
 import { GuestOnly } from './components/GuestOnly'
 import { Main } from './pages/Main'
+import Contacts from './pages/Contacts'
 
 /* 1. Компонент двухколоночного каркаса (Sidebar + Контент чата) */
 function MainLayout() {
@@ -29,6 +30,14 @@ function MainLayout() {
           </Link>
           <div id="sidebar-menu-slot" className="sidebar-menu-slot" />
         </header>
+
+        <NavLink
+          to="/contacts"
+          className={({ isActive }) => `sidebar-contacts-link${isActive ? ' active' : ''}`}
+        >
+          <span className="sidebar-contacts-icon" aria-hidden="true">☎</span>
+          <span>Контакты</span>
+        </NavLink>
 
         {/* Компонент с поиском, созданием и списком чатов */}
         <ChatsList onLogout={logout} />
@@ -72,6 +81,7 @@ function App() {
             >
               <Route index element={<EmptyChatWelcome />} />
               <Route path="chat/:chatId" element={<Chat />} />
+              <Route path="contacts" element={<Contacts />} />
             </Route>
 
             <Route
