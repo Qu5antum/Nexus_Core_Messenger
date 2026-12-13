@@ -90,7 +90,7 @@ class UserContactService:
             logger.error(
                 f"Error while updating new contact: {e}",
                 exc_info=True,
-                extra={"user_id", str(current_user_id)}
+                extra={"user_id": str(current_user_id)}
             )
 
             raise DatabaseException("Error while updating new contact") from e

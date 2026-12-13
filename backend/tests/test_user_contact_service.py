@@ -5,7 +5,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.user_contact_schema import UserContactCreate
+from src.api.schemas.user_contact_schema import UserContactCreate, UserContactUpdate
+from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -21,6 +22,7 @@ def make_service() -> tuple[UserContactService, AsyncMock, MagicMock]:
     uow.users.get_user_by_phone_number = AsyncMock()
     uow.user_contacts = MagicMock()
     uow.user_contacts.create = AsyncMock()
+    uow.user_contacts.update = AsyncMock()
 
     service = UserContactService(
         uow_factory=MagicMock(return_value=uow),
@@ -91,5 +93,83 @@ async def test_create_contact_wraps_database_error() -> None:
 
     with pytest.raises(DatabaseException, match="Error while creating new contact"):
         await service.create_contact(owner_id, contact_create)
+
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_contact_updates_alias_and_invalidates_cache() -> None:
+    service, redis, uow = make_service()
+    contact_id = uuid4()
+    owner_id = uuid4()
+    user_contact = SimpleNamespace(owner_id=owner_id)
+    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    contact_update = UserContactUpdate(alias=" Work ")
+
+    result = await service.update_contact(contact_id, owner_id, contact_update)
+
+    assert result == {"detail": "User contact successfuly updated"}
+    service.helper.get_user_contact_or_404.assert_awaited_once_with(contact_id)
+    uow.user_contacts.update.assert_awaited_once_with(
+        user_contact,
+        {"alias": "Work"},
+    )
+    redis.delete.assert_awaited_once_with(f"contact:user:{owner_id}")
+
+
+@pytest.mark.asyncio
+async def test_update_contact_propagates_not_found_without_updating_or_clearing_cache() -> None:
+    service, redis, uow = make_service()
+    contact_id = uuid4()
+    owner_id = uuid4()
+    service.helper.get_user_contact_or_404 = AsyncMock(
+        side_effect=NotFoundException("User contact not found")
+    )
+
+    with pytest.raises(NotFoundException, match="User contact not found"):
+        await service.update_contact(
+            contact_id,
+            owner_id,
+            UserContactUpdate(alias="Work"),
+        )
+
+    uow.user_contacts.update.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_contact_rejects_contact_owned_by_another_user() -> None:
+    service, redis, uow = make_service()
+    contact_id = uuid4()
+    owner_id = uuid4()
+    user_contact = SimpleNamespace(owner_id=uuid4())
+    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+
+    with pytest.raises(AccessDeniedException, match="User does not have this contact"):
+        await service.update_contact(
+            contact_id,
+            owner_id,
+            UserContactUpdate(alias="Work"),
+        )
+
+    uow.user_contacts.update.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_contact_wraps_database_error() -> None:
+    service, redis, uow = make_service()
+    contact_id = uuid4()
+    owner_id = uuid4()
+    user_contact = SimpleNamespace(owner_id=owner_id)
+    service.helper.get_user_contact_or_404 = AsyncMock(return_value=user_contact)
+    uow.user_contacts.update.side_effect = SQLAlchemyError("update failed")
+
+    with pytest.raises(DatabaseException, match="Error while updating new contact"):
+        await service.update_contact(
+            contact_id,
+            owner_id,
+            UserContactUpdate(alias="Work"),
+        )
 
     redis.delete.assert_not_awaited()
