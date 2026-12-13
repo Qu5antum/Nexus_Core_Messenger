@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
     createContact,
     deleteContact,
@@ -7,6 +8,7 @@ import {
     updateContact,
 } from '../api/contacts'
 import type { UserContact } from '../api/contacts'
+import { createPrivateChat } from '../api/chats'
 import { getUserAvatar } from '../api/users'
 import './Contacts.css'
 
@@ -34,6 +36,7 @@ function getContactName(contact: UserContact): string {
 }
 
 export default function Contacts() {
+    const navigate = useNavigate()
     const [contacts, setContacts] = useState<UserContact[]>([])
     const [avatarUrls, setAvatarUrls] = useState<Record<string, string>>({})
     const [loading, setLoading] = useState(true)
@@ -44,6 +47,7 @@ export default function Contacts() {
     const [editingId, setEditingId] = useState<string | null>(null)
     const [editingAlias, setEditingAlias] = useState('')
     const [busyContactId, setBusyContactId] = useState<string | null>(null)
+    const [startingChatContactId, setStartingChatContactId] = useState<string | null>(null)
     const avatarUrlsRef = useRef<Record<string, string>>({})
 
     const loadContacts = useCallback(async () => {
@@ -158,6 +162,20 @@ export default function Contacts() {
             setError(getErrorMessage(cause))
         } finally {
             setBusyContactId(null)
+        }
+    }
+
+    const handleStartChat = async (contact: UserContact) => {
+        setStartingChatContactId(contact.id)
+        setError(null)
+        try {
+            const chat = await createPrivateChat(contact.id)
+            window.dispatchEvent(new Event('messenger:chats-updated'))
+            navigate(`/chat/${chat.id}`)
+        } catch (cause) {
+            setError(getErrorMessage(cause))
+        } finally {
+            setStartingChatContactId(null)
         }
     }
 
@@ -294,6 +312,15 @@ export default function Contacts() {
                                             </>
                                         ) : (
                                             <>
+                                                <button
+                                                    type="button"
+                                                    className="contact-action-message"
+                                                    onClick={() => void handleStartChat(contact)}
+                                                    disabled={startingChatContactId === contact.id}
+                                                    aria-label={`Написать ${name}`}
+                                                >
+                                                    {startingChatContactId === contact.id ? 'Открываем…' : 'Написать'}
+                                                </button>
                                                 <button type="button" className="contact-action-quiet" onClick={() => beginEdit(contact)} disabled={isBusy} aria-label={`Изменить ${name}`} title="Изменить alias">Изменить</button>
                                                 <button type="button" className="contact-action-delete" onClick={() => void handleDelete(contact)} disabled={isBusy} aria-label={`Удалить ${name}`} title="Удалить контакт">Удалить</button>
                                             </>

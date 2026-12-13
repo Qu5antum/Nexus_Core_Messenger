@@ -22,15 +22,15 @@ export const getContacts = (): Promise<UserContact[]> =>
 export const createContact = (
     data: CreateContactRequest
 ): Promise<ApiDetailResponse> =>
-    api.post<ApiDetailResponse>('/api/user/contact/create', data).then(response => response.data)
+    api.post<ApiDetailResponse>('/api/user/contact', data).then(response => response.data)
 
 export const updateContact = (
     contactId: string,
     alias: string | null
 ): Promise<ApiDetailResponse> =>
-    api.patch<ApiDetailResponse>(`/api/user/contact/${contactId}/update`, { alias })
+    api.patch<ApiDetailResponse>(`/api/user/contact/${contactId}`, { alias })
         .then(response => response.data)
 
 export const deleteContact = (contactId: string): Promise<ApiDetailResponse> =>
-    api.delete<ApiDetailResponse>(`/api/user/contact/${contactId}/delete`)
+    api.delete<ApiDetailResponse>(`/api/user/contact/${contactId}`)
         .then(response => response.data)

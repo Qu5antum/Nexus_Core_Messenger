@@ -446,13 +446,13 @@ export function useChatData({
         [userAvatarUrls]
     )
 
-    const addChatParticipant = async (phone: string) => {
-        if (!phone || !chatId) {
+    const addChatParticipant = async (contactId: string) => {
+        if (!contactId || !chatId) {
             return false
         }
         try {
             setError(null)
-            await addParticipant(chatId, phone)
+            await addParticipant(chatId, contactId)
             const loadedParticipants = await getParticipants(chatId)
             applyParticipants(loadedParticipants)
             return true

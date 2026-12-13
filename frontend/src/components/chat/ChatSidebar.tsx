@@ -1,6 +1,10 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { searchParticipantsInChat } from '../../api/chats'
+import { getContacts } from '../../api/contacts'
+import type { UserContact } from '../../api/contacts'
 import type { Participant } from './chat.types'
+import './ChatSidebar.css'
 import {
     formatLastSeen,
     getParticipantInitial,
@@ -15,8 +19,8 @@ type ChatSidebarProps = {
     onlineUsers: Set<string>
     userAvatarUrls: Record<string, string>
     isOwner: boolean
-    newParticipantPhone: string
-    onPhoneChange: (phone: string) => void
+    newParticipantContactId: string
+    onContactChange: (contactId: string) => void
     onAddParticipant: () => void
     onRemoveParticipant: (participant: Participant) => void
     onLeaveChat: () => void
@@ -30,8 +34,8 @@ export default function ChatSidebar({
     onlineUsers,
     userAvatarUrls,
     isOwner,
-    newParticipantPhone,
-    onPhoneChange,
+    newParticipantContactId,
+    onContactChange,
     onAddParticipant,
     onRemoveParticipant,
     onLeaveChat,
@@ -41,6 +45,27 @@ export default function ChatSidebar({
     const [searchResults, setSearchResults] = useState<Participant[] | null>(null)
     const [isSearching, setIsSearching] = useState(false)
     const [searchError, setSearchError] = useState('')
+    const [contacts, setContacts] = useState<UserContact[]>([])
+    const [contactsLoading, setContactsLoading] = useState(true)
+    const [contactsError, setContactsError] = useState('')
+
+    useEffect(() => {
+        let cancelled = false
+        void getContacts()
+            .then(items => {
+                if (!cancelled) setContacts(items)
+            })
+            .catch(() => {
+                if (!cancelled) setContactsError('Не удалось загрузить контакты')
+            })
+            .finally(() => {
+                if (!cancelled) setContactsLoading(false)
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [])
 
     const handleParticipantSearch = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
@@ -72,13 +97,13 @@ export default function ChatSidebar({
         setSearchError('')
     }
 
-    const handlePhoneKeyDown = (
-        event: KeyboardEvent<HTMLInputElement>
-    ) => {
-        if (event.key === 'Enter') {
-            onAddParticipant()
-        }
-    }
+    const existingUserIds = new Set(
+        participants.map(getParticipantUserId).filter(Boolean)
+    )
+    const availableContacts = contacts.filter(contact =>
+        contact.contact_user_id !== currentUserId &&
+        !existingUserIds.has(contact.contact_user_id)
+    )
 
     return (
         <aside className="chat-sidebar">
@@ -215,23 +240,39 @@ export default function ChatSidebar({
             {isOwner && (
                 <div className="sidebar-section">
                     <h3>Добавить участника</h3>
-                    <div className="participant-add">
-                        <input
-                            placeholder="Номер телефона"
-                            value={newParticipantPhone}
-                            onChange={event =>
-                                onPhoneChange(event.target.value)
-                            }
-                            onKeyDown={handlePhoneKeyDown}
-                        />
-                        <button
-                            type="button"
-                            onClick={onAddParticipant}
-                            disabled={!newParticipantPhone.trim()}
-                        >
-                            Добавить
-                        </button>
-                    </div>
+                    {contactsLoading ? (
+                        <p className="participant-search-message">Загружаем контакты…</p>
+                    ) : contactsError ? (
+                        <p className="participant-search-message error" role="alert">{contactsError}</p>
+                    ) : contacts.length === 0 ? (
+                        <p className="participant-search-message">
+                            Сначала добавьте контакты на странице <Link to="/contacts">«Контакты»</Link>.
+                        </p>
+                    ) : availableContacts.length === 0 ? (
+                        <p className="participant-search-message">Все ваши контакты уже в этой группе.</p>
+                    ) : (
+                        <div className="participant-add">
+                            <select
+                                aria-label="Выберите контакт для добавления в группу"
+                                value={newParticipantContactId}
+                                onChange={event => onContactChange(event.target.value)}
+                            >
+                                <option value="">Выберите контакт</option>
+                                {availableContacts.map(contact => (
+                                    <option key={contact.id} value={contact.id}>
+                                        {contact.alias?.trim() || contact.contact_user.username}
+                                    </option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                onClick={onAddParticipant}
+                                disabled={!newParticipantContactId}
+                            >
+                                Добавить
+                            </button>
+                        </div>
+                    )}
                 </div>
             )}
 

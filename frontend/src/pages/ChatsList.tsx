@@ -16,7 +16,6 @@ import {
     getChats,
     getChatAvatar,
     createGroupChat,
-    createPrivateChat,
     updateChat,
     deleteChat,
     getUnreadMessagesCount,
@@ -55,8 +54,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
     const [searchLoading, setSearchLoading] = useState(false)
     const [searchError, setSearchError] = useState<string | null>(null)
     const [title, setTitle] = useState('')
-    const [phone, setPhone] = useState('')
-    const [createMode, setCreateMode] = useState<'group' | 'private' | null>(null)
+    const [createMode, setCreateMode] = useState<'group' | null>(null)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [editingChatId, setEditingChatId] = useState<string | null>(null)
@@ -187,7 +185,12 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
 
     useEffect(() => {
         load()
+        const refreshChats = () => {
+            void reloadChatsRef.current()
+        }
+        window.addEventListener('messenger:chats-updated', refreshChats)
         return () => {
+            window.removeEventListener('messenger:chats-updated', refreshChats)
             avatarUrlsRef.current.forEach((url) => {
                 URL.revokeObjectURL(url)
             })
@@ -370,44 +373,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                 title: groupTitle,
             })
             setTitle('')
-            setCreateMode(null)
-            if (createMenuRef.current) {
-                createMenuRef.current.open = false
-            }
-            const newChat = await loadChatAvatar(response)
-            setChats((prev) => [
-                {
-                    ...newChat,
-                    unread_count: 0,
-                },
-                ...prev,
-            ])
-            navigate(`/chat/${newChat.id}`)
-        } catch (e: any) {
-            console.error(e)
-            setError(
-                String(
-                    e?.response?.data?.detail ||
-                    e?.response?.data ||
-                    e
-                )
-            )
-        } finally {
-            setLoading(false)
-        }
-    }
-
-    const createPrivate = async () => {
-        const userPhone = phone.trim()
-        if (!userPhone) {
-            setError('Введите номер телефона')
-            return
-        }
-        try {
-            setLoading(true)
-            setError(null)
-            const response = await createPrivateChat(userPhone)
-            setPhone('')
             setCreateMode(null)
             if (createMenuRef.current) {
                 createMenuRef.current.open = false
@@ -659,9 +624,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                             <button type="button" className="menu-item" onClick={() => { setError(null); setCreateMode(createMode === 'group' ? null : 'group') }}>
                                 Новая группа
                             </button>
-                            <button type="button" className="menu-item" onClick={() => { setError(null); setCreateMode(createMode === 'private' ? null : 'private') }}>
-                                Личный чат
-                            </button>
                             <button type="button" className="menu-item menu-item-danger" onClick={onLogout}>
                                 Выйти
                             </button>
@@ -672,15 +634,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                                 <div className="create-chat-form">
                                     <input type="text" placeholder="Название группы" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createGroup() }} />
                                     <button type="button" onClick={createGroup} disabled={loading || !title.trim()}>Создать</button>
-                                </div>
-                            </div>
-                        )}
-                        {createMode === 'private' && (
-                            <div className="create-chat-section">
-                                <strong>Личный чат</strong>
-                                <div className="create-chat-form">
-                                    <input type="tel" placeholder="Телефон пользователя" value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createPrivate() }} />
-                                    <button type="button" onClick={createPrivate} disabled={loading || !phone.trim()}>Создать</button>
                                 </div>
                             </div>
                         )}

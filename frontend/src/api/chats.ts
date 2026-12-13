@@ -38,7 +38,7 @@ export const createGroupChat = (
     }
 
     return api
-        .post<ChatResponse>('/api/chat/group_chat/create', formData)
+        .post<ChatResponse>('/api/chat/group_chat', formData)
         .then(response => response.data)
 }
 
@@ -61,7 +61,7 @@ export const updateChat = (
     }
 
     return api
-        .patch<ChatResponse>(`/api/chat/${chatId}/chat_update`, formData)
+        .patch<ChatResponse>(`/api/chat/${chatId}`, formData)
         .then(response => response.data)
 }
 
@@ -82,13 +82,9 @@ export const searchChats = (chatTitle: string): Promise<ChatResponse[]> =>
         })
         .then(response => response.data)
 
-export const createPrivateChat = (
-    phoneNumber: string
-): Promise<ChatResponse> =>
+export const createPrivateChat = (contactId: string): Promise<ChatResponse> =>
     api
-        .post<ChatResponse>('/api/chat/private_chat/create', null, {
-            params: { phone_number: phoneNumber },
-        })
+        .post<ChatResponse>(`/api/chat/private_chat/contact/${contactId}`)
         .then(response => response.data)
 
 export const getChat = (chatId: string): Promise<ChatResponse> =>
@@ -98,18 +94,16 @@ export const getChat = (chatId: string): Promise<ChatResponse> =>
 
 export const deleteChat = (chatId: string): Promise<ApiDetailResponse> =>
     api
-        .delete<ApiDetailResponse>(`/api/chat/${chatId}/delete`)
+        .delete<ApiDetailResponse>(`/api/chat/${chatId}`)
         .then(response => response.data)
 
 export const addParticipant = (
     chatId: string,
-    phoneNumber: string
+    contactId: string
 ): Promise<ApiDetailResponse> =>
     api
         .post<ApiDetailResponse>(
-            `/api/chat/${chatId}/add_participant`,
-            null,
-            { params: { phone_number: phoneNumber } }
+            `/api/chat/${chatId}/contact/${contactId}`
         )
         .then(response => response.data)
 
@@ -135,9 +129,7 @@ export const removeParticipant = (
     participantId: string
 ): Promise<ApiDetailResponse> =>
     api
-        .delete<ApiDetailResponse>(
-            `/api/chat/${chatId}/participant/${participantId}/remove_participant`
-        )
+        .delete<ApiDetailResponse>(`/api/chat/${chatId}/participant/${participantId}`)
         .then(response => response.data)
 
 export const leaveChat = (chatId: string): Promise<ApiDetailResponse> =>

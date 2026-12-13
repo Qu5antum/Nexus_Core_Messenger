@@ -39,7 +39,7 @@ export default function Chat() {
     const highlightTimerRef = useRef<number | null>(null)
     const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null)
     const [pendingJumpId, setPendingJumpId] = useState<string | null>(null)
-    const [newParticipantPhone, setNewParticipantPhone] = useState('')
+    const [newParticipantContactId, setNewParticipantContactId] = useState('')
 
     const registerMessageElement = useCallback(
         (messageId: string, element: HTMLDivElement | null) => {
@@ -175,12 +175,12 @@ export default function Chat() {
         : privateUserName || chatData.chat?.title || 'Чат'
 
     const handleAddParticipant = async () => {
-        const phone = newParticipantPhone.trim()
-        if (!phone || !chatId) {
+        const contactId = newParticipantContactId.trim()
+        if (!contactId || !chatId) {
             return
         }
-        if (await chatData.addChatParticipant(phone)) {
-            setNewParticipantPhone('')
+        if (await chatData.addChatParticipant(contactId)) {
+            setNewParticipantContactId('')
         }
     }
 
@@ -294,8 +294,8 @@ export default function Chat() {
                         onlineUsers={chatData.onlineUsers}
                         userAvatarUrls={chatData.userAvatarUrls}
                         isOwner={isOwner}
-                        newParticipantPhone={newParticipantPhone}
-                        onPhoneChange={setNewParticipantPhone}
+                        newParticipantContactId={newParticipantContactId}
+                        onContactChange={setNewParticipantContactId}
                         onAddParticipant={() =>
                             void handleAddParticipant()
                         }
