@@ -2,7 +2,7 @@ from uuid import UUID
 import logging
 from typing import Optional, Callable
 
-from src.database.models import Chat, ChatParticipant, Message, User
+from src.database.models import Chat, ChatParticipant, Message, User, UserContact
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.transactions.unit_of_work import UnitOfWork
@@ -106,3 +106,15 @@ class Helper:
 				raise NotFoundException("User not found")
 
 			return user
+
+	async def get_user_contact_or_404(self, contact_id: UUID) -> Optional[UserContact]:
+		async with self.uow_factory() as uow:
+			user_contact = await uow.user_contacts.get(contact_id)
+
+			if not user_contact:
+				logger.warning("User contact not found: %s", contact_id)
+
+				raise NotFoundException("User contact not found")
+
+		return user_contact
+	

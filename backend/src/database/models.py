@@ -120,6 +120,8 @@ class UserContact(Base):
         back_populates="contact_of",
     )
 
+    alias: Mapped[str | None] = mapped_column(nullable=True, default=None)
+
 
 class Chat(Base):
     __tablename__ = "chats"
