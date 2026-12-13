@@ -52,7 +52,7 @@ class UserContactService:
             logger.error(
                 f"Error while creating new contact: {e}",
                 exc_info=True,
-                extra={"user_id", str(current_user_id)}
+                extra={"user_id": str(current_user_id)}
             )
 
             raise DatabaseException("Error while creating new contact") from e
