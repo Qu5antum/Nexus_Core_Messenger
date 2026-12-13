@@ -119,7 +119,7 @@ class UserContactService:
             logger.error(
                 f"Error while deleting new contact: {e}",
                 exc_info=True,
-                extra={"user_id", str(current_user_id)}
+                extra={"user_id": str(current_user_id)}
             )
 
             raise DatabaseException("Error while deleting new contact") from e
