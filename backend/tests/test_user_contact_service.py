@@ -1,3 +1,5 @@
+import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -5,7 +7,11 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.user_contact_schema import UserContactCreate, UserContactUpdate
+from src.api.schemas.user_contact_schema import (
+    UserContactCreate,
+    UserContactResponse,
+    UserContactUpdate,
+)
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
@@ -24,12 +30,38 @@ def make_service() -> tuple[UserContactService, AsyncMock, MagicMock]:
     uow.user_contacts.create = AsyncMock()
     uow.user_contacts.update = AsyncMock()
     uow.user_contacts.delete = AsyncMock()
+    uow.user_contacts.get_user_contacts = AsyncMock()
 
     service = UserContactService(
         uow_factory=MagicMock(return_value=uow),
         redis_service=redis,
     )
     return service, redis, uow
+
+
+def make_contact(owner_id=None) -> SimpleNamespace:
+    timestamp = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    contact_user_id = uuid4()
+    return SimpleNamespace(
+        id=uuid4(),
+        owner_id=owner_id or uuid4(),
+        contact_user_id=contact_user_id,
+        contact_user=SimpleNamespace(
+            id=contact_user_id,
+            username="bob",
+            phone_number="+15550000002",
+            is_active=True,
+            description=None,
+            avatar_url=None,
+            last_seen_at=None,
+            is_online=False,
+            created_at=timestamp,
+            updated_at=None,
+        ),
+        alias="Work",
+        created_at=timestamp,
+        updated_at=None,
+    )
 
 
 @pytest.mark.asyncio
@@ -236,3 +268,67 @@ async def test_delete_contact_wraps_database_error() -> None:
         await service.delete_contact(contact_id, owner_id)
 
     redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_contacts_returns_cached_contacts_without_database_lookup() -> None:
+    service, redis, uow = make_service()
+    owner_id = uuid4()
+    contact = make_contact(owner_id)
+    serialized_contact = UserContactResponse.model_validate(contact).model_dump(
+        mode="json"
+    )
+    redis.get.return_value = json.dumps([serialized_contact])
+
+    result = await service.get_contacts(owner_id)
+
+    assert len(result) == 1
+    assert isinstance(result[0], UserContactResponse)
+    assert result[0].owner_id == owner_id
+    assert result[0].alias == "Work"
+    redis.get.assert_awaited_once_with(f"contact:user:{owner_id}")
+    uow.user_contacts.get_user_contacts.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_contacts_loads_and_caches_contacts_on_cache_miss() -> None:
+    service, redis, uow = make_service()
+    owner_id = uuid4()
+    contact = make_contact(owner_id)
+    redis.get.return_value = None
+    uow.user_contacts.get_user_contacts = AsyncMock(return_value=[contact])
+    expected_serialized = json.dumps(
+        [UserContactResponse.model_validate(contact).model_dump(mode="json")]
+    )
+
+    result = await service.get_contacts(owner_id)
+
+    assert len(result) == 1
+    assert isinstance(result[0], UserContactResponse)
+    assert result[0].id == contact.id
+    assert result[0].contact_user.username == "bob"
+    uow.user_contacts.get_user_contacts.assert_awaited_once_with(owner_id)
+    redis.set.assert_awaited_once_with(
+        f"contact:user:{owner_id}",
+        expected_serialized,
+        expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_contacts_caches_empty_list_on_cache_miss() -> None:
+    service, redis, uow = make_service()
+    owner_id = uuid4()
+    redis.get.return_value = None
+    uow.user_contacts.get_user_contacts = AsyncMock(return_value=[])
+
+    result = await service.get_contacts(owner_id)
+
+    assert result == []
+    uow.user_contacts.get_user_contacts.assert_awaited_once_with(owner_id)
+    redis.set.assert_awaited_once_with(
+        f"contact:user:{owner_id}",
+        "[]",
+        expire_seconds=300,
+    )
