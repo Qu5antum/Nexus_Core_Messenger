@@ -28,6 +28,7 @@ type UserProfile = {
     id: string
     username?: string | null
     phone_number?: string | null
+    email?: string | null
     description?: string | null
 }
 
@@ -76,6 +77,9 @@ export default function UserProfile() {
         useState('')
 
     const [phoneNumber, setPhoneNumber] =
+        useState('')
+
+    const [email, setEmail] =
         useState('')
 
     const [description, setDescription] =
@@ -306,6 +310,10 @@ export default function UserProfile() {
                     user.phone_number || ''
                 )
 
+                setEmail(
+                    'email' in user ? user.email || '' : ''
+                )
+
                 setDescription(
                     user.description || ''
                 )
@@ -487,6 +495,7 @@ export default function UserProfile() {
             await updateProfile({
                 username: username.trim(),
                 phoneNumber: phoneNumber.trim(),
+                email: email.trim() || undefined,
                 description: description.trim(),
                 avatarFile: selectedAvatar,
             })
@@ -508,6 +517,8 @@ export default function UserProfile() {
                 updatedUser.phone_number ||
                     ''
             )
+
+            setEmail(updatedUser.email || '')
 
             setDescription(
                 updatedUser.description ||
@@ -765,6 +776,26 @@ export default function UserProfile() {
                             }
                         />
                     </div>
+
+                    {isOwnProfile && (
+                        <div className="profile-field">
+                            <label htmlFor="profile-email">
+                                Email
+                            </label>
+
+                            <input
+                                id="profile-email"
+                                type="email"
+                                value={email}
+                                onChange={(e) =>
+                                    setEmail(e.target.value)
+                                }
+                                placeholder="name@example.com"
+                                disabled={saving}
+                                autoComplete="email"
+                            />
+                        </div>
+                    )}
 
                     <div className="profile-field">
                         <label>

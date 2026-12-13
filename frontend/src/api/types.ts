@@ -1,6 +1,5 @@
 export type UserRole = 'user' | 'admin'
 
-/** Mirrors backend UserOut in api/schemas/user_schema.py. */
 export type UserResponse = {
     id: string
     username: string
@@ -10,6 +9,18 @@ export type UserResponse = {
     avatar_url: string | null
     last_seen_at: string | null
     is_online: boolean
+    created_at: string
+    updated_at: string | null
+}
+
+export type CurrentUserProfile = {
+    id: string
+    username: string
+    phone_number: string
+    email: string | null
+    is_active: boolean
+    description: string | null
+    avatar_url: string | null
     created_at: string
     updated_at: string | null
 }

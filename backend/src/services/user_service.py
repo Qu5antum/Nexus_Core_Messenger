@@ -67,11 +67,11 @@ class UserService:
         if cached_data:
             logger.info(f"User fetched from redis: {current_user_id}")
 
-            return UserOut.model_validate(json.loads(cached_data))
+            return CurrentUserOut.model_validate(json.loads(cached_data))
 
         user = await self.helper.get_user_obj_or_404(current_user_id)
 
-        response = UserOut.model_validate(user)
+        response = CurrentUserOut.model_validate(user)
 
         await self.redis.set(
             cache_key,
