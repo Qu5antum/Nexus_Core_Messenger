@@ -1,6 +1,6 @@
 from uuid import UUID
 from sqlalchemy import or_, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, contains_eager
 from typing import Optional
 
 from .base_repository import BaseRepository
@@ -32,17 +32,26 @@ class UserContactRepository(BaseRepository):
         return result.scalar_one_or_none()
 
     async def search_contact_of_user(self, contact: str, current_user_id: UUID) -> list[UserContact]:
-        search_pattern = f"%{contact.strip()}%"
+        cleaned = contact.strip()
+
+        if not cleaned:
+            return []
+
+        search_pattern = f"%{cleaned}%"
+
         result = await self.session.execute(
             select(self.model)
-            .options(selectinload(self.model.contact_user))
+            .join(self.model.contact_user)
+            .options(contains_eager(self.model.contact_user))
             .where(
                 self.model.owner_id == current_user_id,
                 or_(
                     self.model.alias.ilike(search_pattern),
-                    self.model.contact_user.has(User.username.ilike(search_pattern)),
+                    User.username.ilike(search_pattern),
+                    User.phone_number.ilike(search_pattern),
                 ),
             )
+            .order_by(self.model.created_at.desc(), self.model.id.desc())
         )
 
         return list(result.scalars().all())

@@ -32,6 +32,7 @@ def make_service() -> tuple[UserContactService, AsyncMock, MagicMock]:
     uow.user_contacts.update = AsyncMock()
     uow.user_contacts.delete = AsyncMock()
     uow.user_contacts.get_user_contacts = AsyncMock()
+    uow.user_contacts.search_contact_of_user = AsyncMock()
 
     service = UserContactService(
         uow_factory=MagicMock(return_value=uow),
@@ -350,4 +351,53 @@ async def test_get_contacts_caches_empty_list_on_cache_miss() -> None:
         f"contact:user:{owner_id}",
         "[]",
         expire_seconds=300,
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_contacts_returns_matching_contacts() -> None:
+    service, redis, uow = make_service()
+    owner_id = uuid4()
+    contacts = [make_contact(owner_id), make_contact(owner_id)]
+    uow.user_contacts.search_contact_of_user.return_value = contacts
+
+    result = await service.search_contacts(" bob ", owner_id)
+
+    assert result == contacts
+    uow.user_contacts.search_contact_of_user.assert_awaited_once_with(
+        " bob ",
+        owner_id,
+    )
+    redis.get.assert_not_awaited()
+    redis.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_contacts_returns_empty_list_when_nothing_matches() -> None:
+    service, _, uow = make_service()
+    owner_id = uuid4()
+    uow.user_contacts.search_contact_of_user.return_value = []
+
+    result = await service.search_contacts("unknown", owner_id)
+
+    assert result == []
+    uow.user_contacts.search_contact_of_user.assert_awaited_once_with(
+        "unknown",
+        owner_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_contacts_propagates_repository_error() -> None:
+    service, _, uow = make_service()
+    owner_id = uuid4()
+    error = SQLAlchemyError("search failed")
+    uow.user_contacts.search_contact_of_user.side_effect = error
+
+    with pytest.raises(SQLAlchemyError, match="search failed"):
+        await service.search_contacts("bob", owner_id)
+
+    uow.user_contacts.search_contact_of_user.assert_awaited_once_with(
+        "bob",
+        owner_id,
     )
