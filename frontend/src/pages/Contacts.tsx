@@ -5,6 +5,7 @@ import {
     createContact,
     deleteContact,
     getContacts,
+    searchContacts,
     updateContact,
 } from '../api/contacts'
 import type { UserContact } from '../api/contacts'
@@ -41,9 +42,11 @@ export default function Contacts() {
     const [avatarUrls, setAvatarUrls] = useState<Record<string, string>>({})
     const [loading, setLoading] = useState(true)
     const [saving, setSaving] = useState(false)
+    const [searching, setSearching] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [phoneNumber, setPhoneNumber] = useState('')
     const [newAlias, setNewAlias] = useState('')
+    const [searchQuery, setSearchQuery] = useState('')
     const [editingId, setEditingId] = useState<string | null>(null)
     const [editingAlias, setEditingAlias] = useState('')
     const [busyContactId, setBusyContactId] = useState<string | null>(null)
@@ -122,6 +125,30 @@ export default function Contacts() {
         } finally {
             setSaving(false)
         }
+    }
+
+    const handleSearch = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault()
+        const query = searchQuery.trim()
+        if (!query) {
+            await loadContacts()
+            return
+        }
+
+        setSearching(true)
+        setError(null)
+        try {
+            setContacts(await searchContacts(query))
+        } catch (cause) {
+            setError(getErrorMessage(cause))
+        } finally {
+            setSearching(false)
+        }
+    }
+
+    const clearSearch = async () => {
+        setSearchQuery('')
+        await loadContacts()
     }
 
     const beginEdit = (contact: UserContact) => {
@@ -240,6 +267,23 @@ export default function Contacts() {
                         <h2>Мои контакты</h2>
                         <p>Управляйте именами и списком контактов</p>
                     </div>
+                    <form className="contacts-search" onSubmit={event => void handleSearch(event)}>
+                        <input
+                            type="search"
+                            aria-label="Поиск контактов"
+                            placeholder="Имя, номер или псевдоним"
+                            value={searchQuery}
+                            onChange={event => setSearchQuery(event.target.value)}
+                        />
+                        <button type="submit" disabled={searching}>
+                            {searching ? 'Ищем…' : 'Найти'}
+                        </button>
+                        {searchQuery && (
+                            <button type="button" onClick={() => void clearSearch()}>
+                                Сбросить
+                            </button>
+                        )}
+                    </form>
                 </div>
 
                 {loading ? (

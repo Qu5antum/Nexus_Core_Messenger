@@ -1,7 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { searchParticipantsInChat } from '../../api/chats'
-import { getContacts } from '../../api/contacts'
+import { getContacts, searchContacts } from '../../api/contacts'
 import type { UserContact } from '../../api/contacts'
 import type { Participant } from './chat.types'
 import './ChatSidebar.css'
@@ -51,6 +51,8 @@ export default function ChatSidebar({
     const [contactsRequested, setContactsRequested] = useState(false)
     const [contactsError, setContactsError] = useState('')
     const [contactSearch, setContactSearch] = useState('')
+    const [searchedContacts, setSearchedContacts] = useState<UserContact[] | null>(null)
+    const [contactSearchLoading, setContactSearchLoading] = useState(false)
     const [addingContactId, setAddingContactId] = useState<string | null>(null)
     const [addSuccess, setAddSuccess] = useState('')
 
@@ -100,18 +102,31 @@ export default function ChatSidebar({
     const existingUserIds = new Set(
         participants.map(getParticipantUserId).filter(Boolean)
     )
-    const availableContacts = contacts.filter(contact =>
+    const sourceContacts = searchedContacts ?? contacts
+    const availableContacts = sourceContacts.filter(contact =>
         contact.contact_user_id !== currentUserId &&
         !existingUserIds.has(contact.contact_user_id)
     )
-    const visibleContacts = useMemo(() => {
-        const query = contactSearch.trim().toLocaleLowerCase()
-        if (!query) return availableContacts
-        return availableContacts.filter(contact =>
-            [getContactName(contact), contact.contact_user.username, contact.contact_user.phone_number]
-                .some(value => value.toLocaleLowerCase().includes(query))
-        )
-    }, [availableContacts, contactSearch])
+
+    const handleContactSearch = async (value: string) => {
+        setContactSearch(value)
+        const query = value.trim()
+        setContactsError('')
+        if (!query) {
+            setSearchedContacts(null)
+            return
+        }
+
+        setContactSearchLoading(true)
+        try {
+            setSearchedContacts(await searchContacts(query))
+        } catch {
+            setSearchedContacts([])
+            setContactsError('Не удалось выполнить поиск контактов. Попробуйте ещё раз.')
+        } finally {
+            setContactSearchLoading(false)
+        }
+    }
 
     const handleAddContact = async (contact: UserContact) => {
         setAddingContactId(contact.id)
@@ -294,13 +309,15 @@ export default function ChatSidebar({
                                             aria-label="Поиск контактов"
                                             placeholder="Имя или номер телефона"
                                             value={contactSearch}
-                                            onChange={event => setContactSearch(event.target.value)}
+                                            onChange={event => void handleContactSearch(event.target.value)}
                                         />
                                     </label>
                                     <div className="contact-picker-list" role="list" aria-label="Контакты для добавления">
-                                        {visibleContacts.length === 0 ? (
+                                        {contactSearchLoading ? (
+                                            <div className="contact-picker-state" role="status">Ищем контакты…</div>
+                                        ) : availableContacts.length === 0 ? (
                                             <div className="contact-picker-state">Ничего не найдено</div>
-                                        ) : visibleContacts.map(contact => {
+                                        ) : availableContacts.map(contact => {
                                             const name = getContactName(contact)
                                             const adding = addingContactId === contact.id
                                             return (

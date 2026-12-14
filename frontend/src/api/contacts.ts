@@ -19,6 +19,11 @@ export type CreateContactRequest = {
 export const getContacts = (): Promise<UserContact[]> =>
     api.get<UserContact[]>('/api/user/contact/all').then(response => response.data)
 
+export const searchContacts = (contact: string): Promise<UserContact[]> =>
+    api.get<UserContact[]>('/api/user/contact/search', {
+        params: { contact },
+    }).then(response => response.data)
+
 export const createContact = (
     data: CreateContactRequest
 ): Promise<ApiDetailResponse> =>
