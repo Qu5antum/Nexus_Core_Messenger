@@ -97,3 +97,12 @@ async def delete_contact(
         contact_id=contact_id,
         current_user_id=user.id,
     )
+
+
+@user_contact_route.get("/user/contact/search", status_code=200)
+async def search_contact(
+    contact: str,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    user_contact_service: UserContactService = Depends(get_user_contact_service),
+):
+    return await user_contact_service.search_contacts(contact, user.id)

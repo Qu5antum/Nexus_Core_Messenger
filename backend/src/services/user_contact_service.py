@@ -174,3 +174,12 @@ class UserContactService:
             UserContactResponse.model_validate(contact)
             for contact in user_contacts
         ]
+
+    async def search_contacts(self, contact: str, current_user_id: UUID) -> list[UserContactResponse]:
+        async with self.uow_factory() as uow:
+            contacts = await uow.user_contacts.search_contact_of_user(contact, current_user_id)
+
+        logger.info("Successful response of contact of user: %s", current_user_id)
+
+        return contacts
+    

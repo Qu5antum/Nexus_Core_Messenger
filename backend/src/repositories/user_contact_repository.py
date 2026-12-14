@@ -1,10 +1,10 @@
 from uuid import UUID
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 from typing import Optional
 
 from .base_repository import BaseRepository
-from src.database.models import UserContact
+from src.database.models import User, UserContact
 
 
 class UserContactRepository(BaseRepository):
@@ -30,4 +30,19 @@ class UserContactRepository(BaseRepository):
         )
 
         return result.scalar_one_or_none()
-    
+
+    async def search_contact_of_user(self, contact: str, current_user_id: UUID) -> list[UserContact]:
+        search_pattern = f"%{contact.strip()}%"
+        result = await self.session.execute(
+            select(self.model)
+            .options(selectinload(self.model.contact_user))
+            .where(
+                self.model.owner_id == current_user_id,
+                or_(
+                    self.model.alias.ilike(search_pattern),
+                    self.model.contact_user.has(User.username.ilike(search_pattern)),
+                ),
+            )
+        )
+
+        return list(result.scalars().all())

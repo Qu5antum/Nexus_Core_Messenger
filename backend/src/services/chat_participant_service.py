@@ -86,7 +86,7 @@ class ChatParticipantService:
 
 		try:
 			async with self.uow_factory() as uow:
-				user_id = await uow.user_contacts.get_user_id_by_contact_id(contact_id)
+				user_id = await uow.user_contacts.get_user_id_by_contact_id(contact_id, current_user_id)
 
 				if not user_id:
 					logger.warning("Contact not found, contact id: %s", contact_id)
