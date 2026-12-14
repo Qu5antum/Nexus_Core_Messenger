@@ -256,7 +256,10 @@ async def test_get_participants_chat_loads_authorized_participants_and_caches_th
         current_user_id,
         chat_id,
     )
-    uow.chat_participants.get_participants.assert_awaited_once_with(chat_id)
+    uow.chat_participants.get_participants.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
     redis.set.assert_awaited_once_with(
         f"participants:{chat_id}",
         expected_cached_data,
@@ -304,7 +307,10 @@ async def test_get_participants_chat_returns_and_caches_empty_list() -> None:
     result = await service.get_participants_chat(chat_id, current_user_id)
 
     assert result == []
-    uow.chat_participants.get_participants.assert_awaited_once_with(chat_id)
+    uow.chat_participants.get_participants.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
     redis.set.assert_awaited_once_with(
         f"participants:{chat_id}",
         "[]",
@@ -783,6 +789,7 @@ async def test_search_participant_in_chats_by_username_returns_matching_particip
     uow.chat_participants.search_participants_in_chat.assert_awaited_once_with(
         chat_id,
         username,
+        current_user_id,
     )
     service.uow_factory.assert_called_once_with()
     redis.get.assert_not_awaited()
