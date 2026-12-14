@@ -541,7 +541,10 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
         current_user_id,
         chat_id,
     )
-    uow.user_contacts.get_user_id_by_contact_id.assert_awaited_once_with(contact_id)
+    uow.user_contacts.get_user_id_by_contact_id.assert_awaited_once_with(
+        contact_id,
+        current_user_id,
+    )
     uow.chat_participants.check_is_participant_in_chat.assert_awaited_once_with(
         user.id,
         chat_id,
@@ -629,7 +632,10 @@ async def test_add_participant_to_group_chat_raises_when_contact_is_unknown() ->
             current_user_id,
         )
 
-    uow.user_contacts.get_user_id_by_contact_id.assert_awaited_once_with(contact_id)
+    uow.user_contacts.get_user_id_by_contact_id.assert_awaited_once_with(
+        contact_id,
+        current_user_id,
+    )
     uow.chat_participants.check_is_participant_in_chat.assert_not_awaited()
     uow.chat_participants.create.assert_not_awaited()
     redis.delete.assert_not_awaited()
