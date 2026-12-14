@@ -51,14 +51,14 @@ async def add_participant_to_group_chat(
 )
 async def search_participants_in_chat(
     chat_id: UUID,
-    username: str,
+    query: str,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
 ):
     return await chat_participant_service.search_participant_in_chats_by_username(
         chat_id=chat_id,
         current_user_id=user.id,
-        username=username
+        query=query
     )
 
 

@@ -6,7 +6,7 @@ from typing import Optional
 from src.database.db import AsyncSession
 from .base_repository import BaseRepository
 from src.repositories.user_repository import UserRepository
-from src.database.models import Chat, ChatParticipant
+from src.database.models import Chat, ChatParticipant, UserContact, User
 from src.api.schemas.chat_schema import ChatResponse
 
 
@@ -55,26 +55,54 @@ class ChatRepository(BaseRepository):
 		return chat
 
 	async def get_chats_by_ids(self, chat_ids: list[UUID], current_user_id: UUID) -> list[Chat]:
+		if not chat_ids:
+			return []
+
 		result = await self.session.execute(
 			select(self.model)
-			.options(selectinload(self.model.chat_participants))
+			.options(
+				selectinload(self.model.chat_participants).selectinload(ChatParticipant.user)
+			)
 			.where(self.model.id.in_(chat_ids))
 		)
 
-		chats = result.scalars().all()
+		chats = list(result.scalars().all())
+
+		other_user_ids: set[UUID] = set()
+		private_other_by_chat_id: dict[UUID, User] = {}
 
 		for chat in chats:
 			if not chat.is_group:
 				other_participant = next(
-					p for p in chat.chat_participants
-					if p.user_id != current_user_id
+					(p for p in chat.chat_participants if p.user_id != current_user_id),
+					None,
 				)
 
-				username = await self.user_repo.get_username_by_user_id(
-					other_participant.user_id
-				)
+				if other_participant and other_participant.user:
+					other_user_ids.add(other_participant.user_id)
+					private_other_by_chat_id[chat.id] = other_participant.user
 
-				chat.title = username
+		alias_by_contact_user_id: dict[UUID, str] = {}
+
+		if other_user_ids:
+			contacts_result = await self.session.execute(
+				select(UserContact.contact_user_id, UserContact.alias)
+				.where(
+					UserContact.owner_id == current_user_id,
+					UserContact.contact_user_id.in_(other_user_ids),
+					UserContact.alias.is_not(None),
+				)
+			)
+
+			for contact_user_id, alias in contacts_result.all():
+				if alias and alias.strip():
+					alias_by_contact_user_id[contact_user_id] = alias.strip()
+
+		for chat in chats:
+			if not chat.is_group:
+				other_user = private_other_by_chat_id.get(chat.id)
+				if other_user:
+					chat.title = alias_by_contact_user_id.get(other_user.id) or other_user.username
 
 		return chats
 
@@ -159,13 +187,46 @@ class ChatRepository(BaseRepository):
 
 		stmt = (
 			select(self.model)
-			.options(selectinload(self.model.chat_participants))
+			.options(
+				selectinload(self.model.chat_participants).selectinload(ChatParticipant.user)
+			)
 			.join(self.model.chat_participants)
 			.where(ChatParticipant.user_id == current_user_id)
+			.distinct()
 		)
 
 		result = await self.session.execute(stmt)
-		chats = result.scalars().all()
+		chats = list(result.scalars().all())
+
+		other_user_ids: set[UUID] = set()
+		private_other_by_chat_id: dict[UUID, User] = {}
+
+		for chat in chats:
+			if not chat.is_group:
+				other = next(
+					(p for p in chat.chat_participants if p.user_id != current_user_id),
+					None,
+				)
+
+				if other and other.user:
+					other_user_ids.add(other.user_id)
+					private_other_by_chat_id[chat.id] = other.user
+
+		alias_by_contact_user_id: dict[UUID, str] = {}
+
+		if other_user_ids:
+			contacts_result = await self.session.execute(
+				select(UserContact.contact_user_id, UserContact.alias)
+				.where(
+					UserContact.owner_id == current_user_id,
+					UserContact.contact_user_id.in_(other_user_ids),
+					UserContact.alias.is_not(None),
+				)
+			)
+			
+			for contact_user_id, alias in contacts_result.all():
+				if alias and alias.strip():
+					alias_by_contact_user_id[contact_user_id] = alias.strip()
 
 		items: list[ChatResponse] = []
 
@@ -173,20 +234,24 @@ class ChatRepository(BaseRepository):
 			if chat.is_group:
 				resolved_title = chat.title or ""
 
-			else:
-				other = next(
-					(p for p in chat.chat_participants if p.user_id != current_user_id),
-					None,
-				)
-				
-				if not other:
+				if query and query not in resolved_title.lower():
 					continue
 
-				username = await self.user_repo.get_username_by_user_id(other.user_id)
-				resolved_title = username or ""
+			else:
+				other_user = private_other_by_chat_id.get(chat.id)
 
-			if query and query not in resolved_title.lower():
-				continue
+				if not other_user:
+					continue
+
+				alias = alias_by_contact_user_id.get(other_user.id)
+				username = other_user.username or ""
+				resolved_title = alias or username
+
+				matches_alias = bool(alias and query in alias.lower())
+				matches_username = bool(query in username.lower())
+
+				if query and not (matches_alias or matches_username):
+					continue
 
 			items.append(
 				ChatResponse.model_validate(chat).model_copy(

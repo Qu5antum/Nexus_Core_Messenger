@@ -230,7 +230,7 @@ class ChatParticipantService:
 		await self.helper.get_participant_or_403(current_user_id, chat_id)
 
 		async with self.uow_factory() as uow:
-			participants = await uow.chat_participants.get_participants(chat_id)
+			participants = await uow.chat_participants.get_participants(chat_id, current_user_id)
 
 		validated_participants = [
 			ChatParticipantResponse.model_validate(participant, from_attributes=True)
@@ -318,7 +318,7 @@ class ChatParticipantService:
 
 		return {"detail": "User successfully leaved from chat"}
 
-	async def search_participant_in_chats_by_username(self, chat_id: UUID, current_user_id: UUID, username: str) -> list[ChatParticipantResponse]:
+	async def search_participant_in_chats_by_username(self, chat_id: UUID, current_user_id: UUID, query: str) -> list[ChatParticipantResponse]:
 		chat = await self.helper.get_chat_or_404(chat_id)
 		await self.helper.get_participant_or_403(current_user_id, chat_id)
 
@@ -328,7 +328,7 @@ class ChatParticipantService:
 			raise BadRequestException("Chat is not group, cannot search participants")
 
 		async with self.uow_factory() as uow:
-			participants = await uow.chat_participants.search_participants_in_chat(chat_id, username)
+			participants = await uow.chat_participants.search_participants_in_chat(chat_id, query, current_user_id)
 
 		logger.info("Successful response of participants in chat, chat id: %s", chat_id)
 
