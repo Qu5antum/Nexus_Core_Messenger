@@ -257,12 +257,28 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                     typeof payload === 'object' &&
                     'type' in payload
                 ) {
-                    const messageEvent = payload as {
-                        type?: string
-                        chat_id?: string
-                        data?: { sender_id?: string }
-                    }
-                    const senderId = String(
+					const messageEvent = payload as {
+						type?: string
+						chat_id?: string
+						data?: { sender_id?: string }
+					}
+					if (
+						(messageEvent.type === 'chat:update' ||
+							messageEvent.type === 'chat:delete') &&
+						messageEvent.chat_id
+					) {
+						const eventChatId = String(messageEvent.chat_id)
+						if (
+							messageEvent.type === 'chat:delete' &&
+							eventChatId.toLowerCase() ===
+								String(activeChatIdRef.current || '').toLowerCase()
+						) {
+							navigate('/')
+						}
+						void reloadChatsRef.current()
+						return
+					}
+					const senderId = String(
                         messageEvent.data?.sender_id || ''
                     ).toLowerCase()
 
@@ -578,6 +594,9 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         }
     }
 
+    const editingChat = editingChatId
+        ? chats.find(chat => chat.id === editingChatId)
+        : null
     const filteredChats = searchResults === null
         ? chats
         : searchResults.map((result) => {
@@ -612,21 +631,13 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                         if (!event.currentTarget.open) setCreateMode(null)
                     }}
                 >
-                    <summary
-                        className="menu-trigger"
-                        aria-label="Меню действий"
-                        title="Меню действий"
-                    >
-                        ⋮
-                    </summary>
+                    <summary className="menu-trigger" aria-label="Меню действий" title="Меню действий">⋮</summary>
                     <div className="create-chat-popover">
                         <div className="create-menu-actions">
                             <button type="button" className="menu-item" onClick={() => { setError(null); setCreateMode(createMode === 'group' ? null : 'group') }}>
                                 Новая группа
                             </button>
-                            <button type="button" className="menu-item menu-item-danger" onClick={onLogout}>
-                                Выйти
-                            </button>
+                            <button type="button" className="menu-item menu-item-danger" onClick={onLogout}>Выйти</button>
                         </div>
                         {createMode === 'group' && (
                             <div className="create-chat-section">
@@ -639,302 +650,44 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                         )}
                         {error && <div className="create-chat-error">{error}</div>}
                     </div>
-                </details>,
-                menuAnchor
-            )}
-            <div className="chats-list">
+				</details>,
+				menuAnchor
+			)}
+			<div className="chats-list">
                 {loading && chats.length === 0 ? (
-                    <div
-                        style={{
-                            padding: '16px',
-                            textAlign: 'center',
-                            color: 'var(--muted)',
-                            fontSize: '0.88rem',
-                        }}
-                    >
-                        Загрузка чатов...
-                    </div>
+                    <div className="chat-list-state">Загрузка чатов...</div>
                 ) : searchLoading ? (
-                    <div
-                        style={{ padding: '16px', textAlign: 'center', color: 'var(--muted)', fontSize: '0.88rem' }}
-                    >
-                        Поиск чатов...
-                    </div>
+                    <div className="chat-list-state">Поиск чатов...</div>
                 ) : filteredChats.length === 0 ? (
-                    <div
-                        style={{
-                            padding: '16px',
-                            textAlign: 'center',
-                            color: 'var(--muted)',
-                            fontSize: '0.88rem',
-                        }}
-                    >
-                        {searchError || 'Чаты не найдены'}
-                    </div>
+                    <div className="chat-list-state">{searchError || 'Чаты не найдены'}</div>
                 ) : (
                     filteredChats.map((chat) => {
                         const name = getChatName(chat)
-                        const isActive =
-                            String(chat.id) ===
-                            String(chatId)
-                        const isOwner =
-                            chat.is_group &&
-                            chat.owner_id === currentUserId
-                        const isEditing =
-                            editingChatId === chat.id
-                        const isDeleting =
-                            deletingChatId === chat.id
-
-                        if (isEditing) {
-                            return (
-                                <div
-                                    key={chat.id}
-                                    className={`chat-item ${
-                                        isActive
-                                            ? 'active'
-                                            : ''
-                                    }`}
-                                    style={{
-                                        cursor: 'default',
-                                    }}
-                                >
-                                    <div
-                                        className="chat-avatar"
-                                        style={{
-                                            overflow: 'hidden',
-                                        }}
-                                    >
-                                        {editingPreview ? (
-                                            <img
-                                                src={editingPreview}
-                                                alt={name}
-                                                style={{
-                                                    width: '100%',
-                                                    height: '100%',
-                                                    objectFit: 'cover',
-                                                    borderRadius: '50%',
-                                                }}
-                                            />
-                                        ) : (
-                                            name
-                                                .charAt(0)
-                                                .toUpperCase()
-                                        )}
-                                    </div>
-                                    <div
-                                        className="chat-details"
-                                        style={{
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: '6px',
-                                        }}
-                                    >
-                                        <input
-                                            value={editingTitle}
-                                            onChange={(e) =>
-                                                setEditingTitle(
-                                                    e.target.value
-                                                )
-                                            }
-                                            placeholder="Название"
-                                            autoFocus
-                                        />
-                                        <input
-                                            value={editingDescription}
-                                            onChange={(e) =>
-                                                setEditingDescription(
-                                                    e.target.value
-                                                )
-                                            }
-                                            placeholder="Описание"
-                                        />
-                                        <label
-                                            style={{
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                gap: '4px',
-                                                fontSize: '0.8rem',
-                                            }}
-                                        >
-                                            Фото группы
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                onChange={
-                                                    handleFileChange
-                                                }
-                                            />
-                                        </label>
-                                        {editingFile && (
-                                            <span
-                                                style={{
-                                                    fontSize: '0.75rem',
-                                                    color: 'var(--muted)',
-                                                }}
-                                            >
-                                                {editingFile.name}
-                                            </span>
-                                        )}
-                                        <div
-                                            style={{
-                                                display: 'flex',
-                                                gap: '6px',
-                                            }}
-                                        >
-                                            <button
-                                                type="button"
-                                                onClick={
-                                                    handleSaveEdit
-                                                }
-                                                disabled={
-                                                    editingLoading
-                                                }
-                                                className="btn-primary"
-                                            >
-                                                {editingLoading
-                                                    ? 'Сохранение...'
-                                                    : 'Сохранить'}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={
-                                                    handleCancelEdit
-                                                }
-                                                disabled={
-                                                    editingLoading
-                                                }
-                                            >
-                                                Отмена
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            )
-                        }
+                        const isActive = String(chat.id) === String(chatId)
+                        const isOwner = chat.is_group && chat.owner_id === currentUserId
+                        const isDeleting = deletingChatId === chat.id
 
                         return (
-                            <div
-                                key={chat.id}
-                                className={`chat-item-wrapper ${
-                                    isActive
-                                        ? 'active'
-                                        : ''
-                                }`}
-                            >
-                                <Link
-                                    to={`/chat/${chat.id}`}
-                                    className={`chat-item ${
-                                        isActive
-                                            ? 'active'
-                                            : ''
-                                    }`}
-                                >
-                                    <div
-                                        className="chat-avatar"
-                                        style={{
-                                            overflow: 'hidden',
-                                        }}
-                                    >
-                                        {chat.avatar ? (
-                                            <img
-                                                src={chat.avatar}
-                                                alt={name}
-                                                style={{
-                                                    width: '100%',
-                                                    height: '100%',
-                                                    objectFit: 'cover',
-                                                    borderRadius: '50%',
-                                                }}
-                                            />
-                                        ) : (
-                                            name
-                                                .charAt(0)
-                                                .toUpperCase()
-                                        )}
+                            <div key={chat.id} className={`chat-item-wrapper ${isActive ? 'active' : ''}`}>
+                                <Link to={`/chat/${chat.id}`} className={`chat-item ${isActive ? 'active' : ''}`}>
+                                    <div className="chat-avatar">
+                                        {chat.avatar ? <img src={chat.avatar} alt={name} /> : name.charAt(0).toUpperCase()}
                                     </div>
                                     <div className="chat-details">
                                         <div className="chat-top-row">
-                                            <span className="chat-title">
-                                                {name}
-                                            </span>
-                                            <span className="chat-time">
-                                                {chat.last_message_time || ''}
-                                            </span>
+                                            <span className="chat-title">{name}</span>
+                                            <span className="chat-time">{chat.last_message_time || ''}</span>
                                         </div>
-                                        <div
-                                            className="chat-last-message"
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'space-between',
-                                                gap: '8px',
-                                            }}
-                                        >
-                                            <span
-                                                style={{
-                                                    overflow: 'hidden',
-                                                    textOverflow: 'ellipsis',
-                                                    whiteSpace: 'nowrap',
-                                                }}
-                                            >
-                                                {chat.last_message ||
-                                                    (
-                                                        chat.is_group
-                                                            ? 'Групповой чат'
-                                                            : 'Личная переписка'
-                                                    )}
-                                            </span>
-                                            {chat.unread_count > 0 && (
-                                                <span
-                                                    style={{
-                                                        flexShrink: 0,
-                                                        minWidth: '20px',
-                                                        height: '20px',
-                                                        padding: '0 6px',
-                                                        borderRadius: '10px',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        background: '#22c55e',
-                                                        color: '#fff',
-                                                        fontSize: '11px',
-                                                        fontWeight: 600,
-                                                    }}
-                                                >
-                                                    {chat.unread_count > 99
-                                                        ? '99+'
-                                                        : chat.unread_count}
-                                                </span>
-                                            )}
+                                        <div className="chat-last-message">
+                                            <span>{chat.last_message || (chat.is_group ? 'Групповой чат' : 'Личная переписка')}</span>
+                                            {chat.unread_count > 0 && <span className="chat-unread-badge">{chat.unread_count > 99 ? '99+' : chat.unread_count}</span>}
                                         </div>
                                     </div>
                                 </Link>
                                 {isOwner && (
-                                    <div
-                                        className="chat-actions"
-                                        onClick={(e) =>
-                                            e.stopPropagation()
-                                        }
-                                    >
-                                        <button
-                                            type="button"
-                                            title="Редактировать чат"
-                                            onClick={() =>
-                                                handleStartEdit(chat)
-                                            }
-                                        >
-                                            ✎
-                                        </button>
-                                        <button
-                                            type="button"
-                                            title="Удалить чат"
-                                            onClick={() =>
-                                                handleDelete(chat)
-                                            }
-                                            disabled={isDeleting}
-                                        >
-                                            {isDeleting ? '...' : '×'}
-                                        </button>
+                                    <div className="chat-actions" onClick={(e) => e.stopPropagation()}>
+                                        <button type="button" title="Редактировать чат" onClick={() => handleStartEdit(chat)}>✎</button>
+                                        <button type="button" title="Удалить чат" onClick={() => handleDelete(chat)} disabled={isDeleting}>{isDeleting ? '...' : '×'}</button>
                                     </div>
                                 )}
                             </div>
@@ -942,6 +695,58 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                     })
                 )}
             </div>
+            {editingChat && createPortal(
+                <div
+                    className="chat-edit-overlay"
+                    role="presentation"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) handleCancelEdit()
+                    }}
+                >
+                    <section
+                        className="chat-edit-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="chat-edit-title"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+                        <div className="chat-edit-header">
+                            <div>
+                                <span className="chat-edit-eyebrow">Настройки группы</span>
+                                <h2 id="chat-edit-title">Редактировать чат</h2>
+                                <p>Измените название, описание или изображение группы.</p>
+                            </div>
+                            <button type="button" className="chat-edit-close" onClick={handleCancelEdit} disabled={editingLoading} aria-label="Закрыть окно редактирования">×</button>
+                        </div>
+                        <div className="chat-edit-body">
+                            <div className="chat-edit-preview">
+                                {editingPreview ? <img src={editingPreview} alt="Предпросмотр аватара группы" /> : (editingChat.title || 'Г').charAt(0).toUpperCase()}
+                            </div>
+                            <div className="chat-edit-fields">
+                                <label>
+                                    Название
+                                    <input value={editingTitle} onChange={(event) => setEditingTitle(event.target.value)} placeholder="Название группы" autoFocus />
+                                </label>
+                                <label>
+                                    Описание
+                                    <textarea value={editingDescription} onChange={(event) => setEditingDescription(event.target.value)} placeholder="Короткое описание группы" rows={3} />
+                                </label>
+                                <label className="chat-edit-upload">
+                                    <span>Изображение группы</span>
+                                    <span className="chat-edit-file-button">Выбрать файл</span>
+                                    <input type="file" accept="image/*" onChange={handleFileChange} />
+                                    <small>{editingFile ? editingFile.name : 'PNG, JPG или WEBP · до 5 МБ'}</small>
+                                </label>
+                            </div>
+                        </div>
+                        <div className="chat-edit-footer">
+                            <button type="button" className="btn-secondary" onClick={handleCancelEdit} disabled={editingLoading}>Отмена</button>
+                            <button type="button" className="btn-primary" onClick={handleSaveEdit} disabled={editingLoading || !editingTitle.trim()}>{editingLoading ? 'Сохранение...' : 'Сохранить изменения'}</button>
+                        </div>
+                    </section>
+                </div>,
+                document.body
+            )}
         </div>
     )
 }

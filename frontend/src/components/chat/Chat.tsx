@@ -143,7 +143,9 @@ export default function Chat() {
 			setParticipants: chatData.setParticipants,
 			scrollToBottom: scrollToBottomIfNear,
 			onParticipantRemoved: handleParticipantRemoved,
-	})
+			onChatUpdated: chatData.refreshChat,
+			onChatDeleted: handleParticipantRemoved,
+		})
 
     const currentUsername = localStorage.getItem('username') || ''
     const isGroupChat = chatData.chat?.is_group === true

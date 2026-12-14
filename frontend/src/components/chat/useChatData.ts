@@ -493,7 +493,7 @@ export function useChatData({
         }
     }
 
-    const leaveCurrentChat = async () => {
+	const leaveCurrentChat = async () => {
         if (!chatId) {
             return
         }
@@ -507,18 +507,34 @@ export function useChatData({
         } catch (cause) {
             console.error(cause)
             setError(errorMessage(cause))
-        }
-    }
+		}
+	}
 
-    return {
+	const refreshChat = useCallback(async () => {
+		if (!chatId) {
+			return
+		}
+
+		try {
+			const refreshedChat = await getChat(chatId)
+			if (activeChatIdRef.current === chatId) {
+				setChat(refreshedChat)
+			}
+		} catch (cause) {
+			console.error('Failed to refresh chat after chat:update:', cause)
+		}
+	}, [chatId])
+
+	return {
         messages,
         setMessages,
         messagesListRef,
         hasMoreMessages,
         isLoadingMore,
         handleMessagesScroll,
-        loadMessagesUntil,
-        chat,
+		loadMessagesUntil,
+		refreshChat,
+		chat,
         participants,
         setParticipants,
         loading,
