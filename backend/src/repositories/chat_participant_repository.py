@@ -58,7 +58,7 @@ class ChatParticipantRepository(BaseRepository):
 	async def get_participants(
 		self,
 		chat_id: UUID,
-		current_user_id: UUID,
+		current_user_id: UUID | None = None,
 	) -> list[ChatParticipantResponse]:
 		stmt = (
 			select(self.model)
@@ -78,7 +78,7 @@ class ChatParticipantRepository(BaseRepository):
 
 		alias_by_contact_user_id: dict[UUID, str] = {}
 
-		if other_user_ids:
+		if other_user_ids and current_user_id is not None:
 			contacts_result = await self.session.execute(
 				select(UserContact.contact_user_id, UserContact.alias)
 				.where(

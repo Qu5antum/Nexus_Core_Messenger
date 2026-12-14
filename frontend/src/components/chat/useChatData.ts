@@ -23,6 +23,7 @@ import type {
 import {
     errorMessage,
     getParticipantUserId,
+    normalizeParticipantId,
 } from './chat.utils'
 
 const MESSAGE_PAGE_SIZE = 50
@@ -92,7 +93,9 @@ export function useChatData({
             setOnlineUsers(previousOnline => {
                 const nextOnline = new Set<string>()
                 for (const participant of loadedParticipants) {
-                    const userId = getParticipantUserId(participant)
+                    const userId = normalizeParticipantId(
+                        getParticipantUserId(participant)
+                    )
                     if (!userId) {
                         continue
                     }

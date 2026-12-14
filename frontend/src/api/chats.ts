@@ -116,11 +116,11 @@ export const getParticipants = (
 
 export const searchParticipantsInChat = (
     chatId: string,
-    username: string
+    query: string
 ): Promise<Participant[]> =>
     api
         .get<Participant[]>(`/api/chat/${chatId}/participant/search`, {
-            params: { username },
+            params: { query },
         })
         .then(response => response.data)
 

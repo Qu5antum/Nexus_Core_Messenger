@@ -160,6 +160,7 @@ export default function Chat() {
     const privateUserId =
         privateUser?.id || privateParticipant?.user_id || ''
     const privateUserName =
+        privateParticipant?.alias?.trim() ||
         privateUser?.username ||
         privateUser?.phone_number ||
         'Пользователь'

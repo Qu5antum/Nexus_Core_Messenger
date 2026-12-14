@@ -10,6 +10,7 @@ import {
     getParticipantInitial,
     getParticipantName,
     getParticipantUserId,
+    normalizeParticipantId,
 } from './chat.utils'
 
 type ChatSidebarProps = {
@@ -197,7 +198,7 @@ export default function ChatSidebar({
                         const avatarUrl = userAvatarUrls[userId]
                         const name = getParticipantName(participant)
                         const isOnline =
-                            onlineUsers.has(userId) ||
+                            onlineUsers.has(normalizeParticipantId(userId)) ||
                             participant.user?.is_online === true
 
                         return (
