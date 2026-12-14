@@ -118,6 +118,8 @@ class ChatSubscriber:
                 "participant.add",
                 "participant.remove",
                 "participant.leave",
+                "chat:update",
+                "chat:delete"
             }:
                 await self.broadcast_chat_event(payload, redis_message.get("channel"))
 
@@ -151,6 +153,21 @@ class ChatSubscriber:
         
         chat_id = UUID(str(chat_id_value))
         user_ids = []
+
+        if payload.get("type") == "chat:delete" and payload.get("user_ids"):
+            user_ids = [UUID(str(user_id)) for user_id in payload["user_ids"]]
+            await self.manager.send_to_users(user_ids, payload)
+            recipient_count = len(user_ids)
+
+            logger.info(
+                "Chat deletion event delivered to participants",
+                extra={
+                    "chat_id": str(chat_id),
+                    "event_type": payload.get("type"),
+                    "recipient_count": recipient_count,
+                },
+            )
+            return
 
         # a temporary solution to warn the user about the deletion of a chat (Will change)
         if payload.get("type") in {"participant.remove", "participant.leave"} and payload.get("user_id"):

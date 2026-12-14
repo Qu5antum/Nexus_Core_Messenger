@@ -244,8 +244,12 @@ class ChatService:
 			logger.info(
 				"User chats deleted from redis cache, chat_id: %s, user_id: %s",
 				chat_id,
-				user_id,
-			)
+					user_id,
+				)
+
+		await self.chat_publisher.publish_chat_update(chat_id)
+
+		logger.info("Chat update event pulished: %s", chat_id)
 
 		logger.info(
 			"Chat successfully updated",
@@ -297,6 +301,10 @@ class ChatService:
 
 			logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
 		
+		await self.chat_publisher.publish_delete_chat(chat_id, user_ids)
+
+		logger.info("Chat delete event pulished: %s", chat_id)
+
 		logger.info(
 			"Chat successfully deleted",
 			extra={"chat_id": str(chat_id)}
@@ -335,6 +343,8 @@ class ChatService:
 			await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
 			logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
+
+		await self.chat_publisher.publish_delete_chat(chat_id, user_ids)
 
 		logger.info(
 			"Chat successfully deleted",

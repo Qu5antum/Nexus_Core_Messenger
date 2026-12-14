@@ -125,6 +125,32 @@ class ChatPublisher:
             }
         )
 
+    async def publish_chat_update(
+        self,
+        chat_id: UUID
+    ) -> int:
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "chat:update",
+                "chat_id": str(chat_id)
+            }
+        )
+
+    async def publish_delete_chat(
+        self,
+        chat_id: UUID,
+        user_ids: list[UUID] | None = None,
+    ) -> int:
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "chat:delete",
+                "chat_id": str(chat_id),
+                "user_ids": [str(user_id) for user_id in (user_ids or [])],
+            }
+        )
+
     async def publish_message(self, message: MessageResponse) -> int:
         """Backward-compatible alias; new code should call publish_message_created."""
         return await self.publish_message_created(message)
