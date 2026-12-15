@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './AuthContext'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Chat from './pages/Chat'
+import ChatDetails from './pages/ChatDetails'
 import ChatsList from './pages/ChatsList'
 import RequireAuth from './components/RequireAuth'
 import UserProfile from './pages/UserProfile'
@@ -81,6 +82,7 @@ function App() {
             >
               <Route index element={<EmptyChatWelcome />} />
               <Route path="chat/:chatId" element={<Chat />} />
+              <Route path="chat/:chatId/details" element={<ChatDetails />} />
               <Route path="contacts" element={<Contacts />} />
             </Route>
 
