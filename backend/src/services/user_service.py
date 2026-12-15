@@ -7,7 +7,8 @@ from pathlib import Path
 import json
 from typing import Callable
 
-from src.api.schemas.user_schema import UserOut, UserUpdate, CurrentUserOut
+from src.api.schemas.user_schema import UserUpdate, CurrentUserOut
+from src.api.schemas.user_profile_schema import UserProfileResponse
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.services.file_service import FileService
@@ -35,7 +36,7 @@ class UserService:
     def _get_user_profile_by_id_cache_key(current_user_id: UUID) -> str:
         return f"user:profile:{current_user_id}"
 
-    async def get_user_profile_by_id(self, user_id: UUID) -> UserOut:
+    async def get_user_profile_by_id(self, user_id: UUID, current_user_id: UUID) -> UserProfileResponse:
         cache_key = self._get_user_by_id_cache_key(user_id)
 
         cached_data = await self.redis.get(cache_key)
@@ -43,11 +44,12 @@ class UserService:
         if cached_data:
             logger.info("User fetched from Redis cached")
 
-            return UserOut.model_validate(json.loads(cached_data))
+            return UserProfileResponse.model_validate(json.loads(cached_data))
 
-        user = await self.helper.get_user_obj_or_404(user_id=user_id)
+        async with self.uow_factory() as uow:
+            user = await uow.users.get_user_profile_with_alias(user_id, current_user_id)
 
-        response = UserOut.model_validate(user)
+        response = UserProfileResponse.model_validate(user)
 
         await self.redis.set(
             cache_key,

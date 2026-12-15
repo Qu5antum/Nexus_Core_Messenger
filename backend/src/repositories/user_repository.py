@@ -4,7 +4,9 @@ from uuid import UUID
 from datetime import datetime, timezone
 
 from .base_repository import BaseRepository
-from src.database.models import User
+from src.database.models import User, UserContact
+from src.api.schemas.user_profile_schema import UserProfileResponse
+from src.api.schemas.user_contact_schema import UserContactPreviewResponse
 
 
 class UserRepository(BaseRepository):
@@ -63,3 +65,41 @@ class UserRepository(BaseRepository):
         )
 
         return result.scalar_one_or_none()
+
+    async def get_user_profile_with_alias(
+        self,
+        user_id: UUID,
+        current_user_id: UUID,
+    ) -> Optional[UserProfileResponse]:
+        user_result = await self.session.execute(
+            select(self.model).where(self.model.id == user_id)
+        )
+        user = user_result.scalar_one_or_none()
+        if user is None:
+            return None
+
+        contact_result = await self.session.execute(
+            select(UserContact).where(
+                UserContact.owner_id == current_user_id,
+                UserContact.contact_user_id == user_id,
+            )
+        )
+        contact = contact_result.scalar_one_or_none()
+
+        contacts_dto = (
+            [UserContactPreviewResponse.model_validate(contact)]
+            if contact is not None
+            else []
+        )
+
+        return UserProfileResponse(
+            id=user.id,
+            username=user.username,
+            phone_number=user.phone_number,
+            description=user.description,
+            avatar_url=user.avatar_url,
+            created_at=user.created_at,
+            updated_at=user.updated_at,
+            contacts=contacts_dto,
+        )
+    

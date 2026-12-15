@@ -49,3 +49,11 @@ class UserContactResponse(BaseModel):
     updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+class UserContactPreviewResponse(BaseModel):
+    id: UUID
+    owner_id: UUID
+    contact_user_id: UUID
+    alias: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)

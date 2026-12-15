@@ -6,7 +6,7 @@ from typing import Optional
 from src.database.db import AsyncSession
 from .base_repository import BaseRepository
 from src.repositories.user_repository import UserRepository
-from src.database.models import Chat, ChatParticipant, UserContact, User, Message
+from src.database.models import Chat, ChatParticipant, UserContact, User
 from src.api.schemas.chat_schema import ChatResponse
 
 
@@ -31,26 +31,54 @@ class ChatRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def get_chat_if_private_title_as_username(self, chat_id: UUID, current_user_id: UUID) -> Optional[Chat]:
+	async def get_chat_if_private_title_as_username(
+		self,
+		chat_id: UUID,
+		current_user_id: UUID,
+	) -> Optional[Chat]:
 		result = await self.session.execute(
 			select(self.model)
-			.options(selectinload(self.model.chat_participants))
+			.options(
+				selectinload(self.model.chat_participants).selectinload(ChatParticipant.user)
+			)
 			.where(self.model.id == chat_id)
 		)
 
 		chat = result.scalar_one_or_none()
+		
+		if chat is None:
+			return None
 
 		if not chat.is_group:
 			other_participant = next(
-				p for p in chat.chat_participants
-				if p.user_id != current_user_id
+				(p for p in chat.chat_participants if p.user_id != current_user_id),
+				None,
 			)
 
-			username = await self.user_repo.get_username_by_user_id(
-				other_participant.user_id
-			)
+			if other_participant is not None:
+				contact_result = await self.session.execute(
+					select(UserContact.alias).where(
+						UserContact.owner_id == current_user_id,
+						UserContact.contact_user_id == other_participant.user_id,
+						UserContact.alias.is_not(None),
+					)
+				)
 
-			chat.title = username
+				alias = contact_result.scalar_one_or_none()
+				cleaned_alias = alias.strip() if alias else ""
+
+				username = (
+					other_participant.user.username
+					if other_participant.user and other_participant.user.username
+					else None
+				)
+
+				if username is None and other_participant.user is None:
+					username = await self.user_repo.get_username_by_user_id(
+						other_participant.user_id
+					)
+
+				chat.title = cleaned_alias or username
 
 		return chat
 
