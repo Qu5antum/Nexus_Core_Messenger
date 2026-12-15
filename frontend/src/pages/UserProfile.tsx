@@ -23,14 +23,7 @@ import {
     getUsersCommonChats,
     getChatAvatar,
 } from '../api/chats'
-
-type UserProfile = {
-    id: string
-    username?: string | null
-    phone_number?: string | null
-    email?: string | null
-    description?: string | null
-}
+import type { UserProfileResponse } from '../api/types'
 
 type CommonChatUser = {
     username?: string | null
@@ -71,7 +64,10 @@ export default function UserProfile() {
         useRef<Record<string, string>>({})
 
     const [profile, setProfile] =
-        useState<UserProfile | null>(null)
+        useState<UserProfileResponse | null>(null)
+
+    const [contactAlias, setContactAlias] =
+        useState('')
 
     const [username, setUsername] =
         useState('')
@@ -300,7 +296,27 @@ export default function UserProfile() {
                     return
                 }
 
-                setProfile(user)
+                const normalizedUser: UserProfileResponse =
+                    'contacts' in user
+                        ? user
+                        : {
+                              ...user,
+                              contacts: [],
+                          }
+
+                setProfile(normalizedUser)
+
+                const savedContact =
+                    !isOwnProfile && 'contacts' in user
+                        ? user.contacts.find(
+                              contact =>
+                                  contact.contact_user_id === user.id
+                          )
+                        : undefined
+
+                setContactAlias(
+                    savedContact?.alias?.trim() || ''
+                )
 
                 setUsername(
                     user.username || ''
@@ -336,6 +352,7 @@ export default function UserProfile() {
                 } else {
                     setCommonChats([])
                     setChatAvatarUrls({})
+                    setContactAlias('')
                 }
             } catch (err: any) {
                 if (cancelled) {
@@ -504,9 +521,10 @@ export default function UserProfile() {
             // Reload the canonical profile so the displayed fields match the database.
             const updatedUser = await getCurrentUserProfile()
 
-            setProfile(
-                updatedUser
-            )
+            setProfile({
+                ...updatedUser,
+                contacts: [],
+            })
 
             setUsername(
                 updatedUser.username ||
@@ -589,7 +607,7 @@ export default function UserProfile() {
         avatarUrl
 
     const avatarLetter =
-        profile?.username
+        (contactAlias || profile?.username)
             ?.charAt(0)
             .toUpperCase() ||
         profile?.phone_number
@@ -608,6 +626,9 @@ export default function UserProfile() {
             'Пользователь'
         )
     }
+
+    const profileDisplayName =
+        contactAlias || profile?.username || ''
 
     if (loading) {
         return (
@@ -660,7 +681,7 @@ export default function UserProfile() {
                         <h2>
                             {isOwnProfile
                                 ? 'Мой профиль'
-                                : 'Профиль пользователя'}
+                                : profileDisplayName}
                         </h2>
 
                         <p>
@@ -685,7 +706,7 @@ export default function UserProfile() {
                                         displayedAvatar
                                     }
                                     alt={
-                                        profile.username ||
+                                        profileDisplayName ||
                                         'Аватар'
                                     }
                                     className="profile-avatar-image"
@@ -753,6 +774,20 @@ export default function UserProfile() {
                             }
                         />
                     </div>
+
+                    {!isOwnProfile && contactAlias && (
+                        <div className="profile-field">
+                            <label>
+                                Имя в контактах
+                            </label>
+
+                            <input
+                                type="text"
+                                value={contactAlias}
+                                readOnly
+                            />
+                        </div>
+                    )}
 
                     <div className="profile-field">
                         <label>

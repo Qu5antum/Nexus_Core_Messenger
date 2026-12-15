@@ -1,5 +1,7 @@
 export type UserRole = 'user' | 'admin'
 
+import type { UserContactPrviewResponse } from "./contacts"
+
 export type UserResponse = {
     id: string
     username: string
@@ -23,6 +25,17 @@ export type CurrentUserProfile = {
     avatar_url: string | null
     created_at: string
     updated_at: string | null
+}
+
+export type UserProfileResponse = {
+    id: string
+    username: string
+    phone_number: string
+    description: string | null
+    avatar_url: string | null
+    created_at: string
+    updated_at: string | null
+    contacts: UserContactPrviewResponse[]
 }
 
 export type ChatResponse = {
