@@ -22,6 +22,7 @@ type UseChatWebSocketOptions = {
 		setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
 		scrollToBottom: (smooth?: boolean) => void
 		onParticipantRemoved: (message?: string) => void
+		onChatUpdated?: () => void | Promise<void>
 }
 
 const normalizeId = (value: unknown): string =>
@@ -37,6 +38,7 @@ export function useChatWebSocket({
 		setParticipants,
 		scrollToBottom,
 		onParticipantRemoved,
+		onChatUpdated,
 }: UseChatWebSocketOptions) {
     const wsRef = useRef<WebSocket | null>(null)
     const chatIdRef = useRef(chatId)
@@ -150,6 +152,23 @@ export function useChatWebSocket({
                 }
 
 				const payload = parsed as WebSocketPayload
+
+				if (
+					payload.type === 'chat:update' &&
+					normalizeId(payload.chat_id) === normalizeId(chatIdRef.current)
+					) {
+					window.dispatchEvent(
+						new CustomEvent('messenger:chats-updated', {
+							detail: {
+								type: payload.type,
+								chatId: payload.chat_id,
+							},
+						})
+					)
+
+					void onChatUpdated?.()
+					return
+				}
 
 				if (payload.type === 'participant.add') {
 					const eventChatId = normalizeId(payload.chat_id)
@@ -368,7 +387,15 @@ export function useChatWebSocket({
                 wsRef.current = null
             }
         }
-	}, [token, currentUserId, setMessages, setOnlineUsers, setParticipants, onParticipantRemoved])
+	}, [
+		token,
+		currentUserId,
+		setMessages,
+		setOnlineUsers,
+		setParticipants,
+		onParticipantRemoved,
+		onChatUpdated,
+	])
 
     return wsRef
 }

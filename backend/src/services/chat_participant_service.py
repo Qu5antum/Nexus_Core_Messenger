@@ -75,7 +75,7 @@ class ChatParticipantService:
 				
 		return items
 
-	async def add_participant_to_group_chat(self, chat_id: UUID, phone_number: str, current_user_id: UUID) -> dict[str, str]:
+	async def add_participant_to_group_chat(self, chat_id: UUID, contact_id: UUID, current_user_id: UUID) -> dict[str, str]:
 		chat = await self.helper.get_chat_or_404(chat_id)
 
 		if not chat.is_group:
@@ -83,37 +83,41 @@ class ChatParticipantService:
 			raise BadRequestException("Chat is not group, you can't add participant")
 
 		await self.helper.get_owner_or_403(current_user_id, chat_id)
-		user = None
 
 		try:
 			async with self.uow_factory() as uow:
-				user = await uow.users.get_user_by_phone_number(phone_number=phone_number)
-				if not user:
-					logger.warning("User not found by phone number", extra={"phone_number": phone_number})
-					raise NotFoundException("User not found")
+				user_id = await uow.user_contacts.get_user_id_by_contact_id(contact_id, current_user_id)
 
-				if user.id == current_user_id:
+				if not user_id:
+					logger.warning("Contact not found, contact id: %s", contact_id)
+
+					raise NotFoundException("Contact not found")
+
+				if user_id == current_user_id:
 					logger.warning(
 						"User can't add yourself to chat",
 						extra={"chat_id": str(chat_id), "user_id": str(current_user_id)}
 					)
+
 					raise AccessDeniedException("User can't add yourself to chat")
 
-				is_participant = await uow.chat_participants.check_is_participant_in_chat(user.id, chat_id)
+				is_participant = await uow.chat_participants.check_is_participant_in_chat(user_id, chat_id)
+
 				if is_participant:
 					logger.warning(
 						"User already participant of the chat",
-						extra={"chat_id": str(chat_id), "user_id": str(user.id)}
+						extra={"chat_id": str(chat_id), "user_id": str(user_id)}
 					)
+
 					raise BadRequestException("User already in the chat")
 
-				await uow.chat_participants.create(chat_id=chat_id, user_id=user.id)
+				await uow.chat_participants.create(chat_id=chat_id, user_id=user_id)
 
 		except (SQLAlchemyError, IntegrityError) as e:
 			logger.error(
 				f"Database error, new participant not created: {e}",
 				exc_info=True,
-				extra={"user_id": str(user.id) if user else None}
+				extra={"user_id": str(user_id)}
 			)
 
 			raise DatabaseException("Participant not added in chat") from e
@@ -122,28 +126,28 @@ class ChatParticipantService:
 
 		logger.info(f"Participants removed from redis cache, chat id: {chat_id}")
 
-		await self.redis.delete(self._get_user_chats_cache_key(user.id))
-		await self.redis.delete(self._get_common_chats_of_user_cache_key(user.id))
+		await self.redis.delete(self._get_user_chats_cache_key(user_id))
+		await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-		logger.info(f"User chats removed from redis cahce, user id: {user.id}")
+		logger.info(f"User chats removed from redis cahce, user id: {user_id}")
 
 		try:
 			logger.info(
 				"participant.add event published",
-				extra={"chat_id": str(chat_id), "user_id": str(user.id)},
+				extra={"chat_id": str(chat_id), "user_id": str(user_id)},
 			)
 			
-			await self.chat_pub.publish_participant_add_to_the_chat(chat_id, user.id)
+			await self.chat_pub.publish_participant_add_to_the_chat(chat_id, user_id)
 			
 		except Exception:
 			logger.exception(
 				"Participant was added, but participant.add event could not be published",
-				extra={"chat_id": str(chat_id), "user_id": str(user.id)},
+				extra={"chat_id": str(chat_id), "user_id": str(user_id)},
 			)
 
 		logger.info(
 			"New participant added to the chat",
-			extra={"chat_id": str(chat_id), "user_id": str(user.id)}
+			extra={"chat_id": str(chat_id), "user_id": str(user_id)}
 		)
 
 		return {"detail": "New participant added to the chat"}
@@ -226,7 +230,7 @@ class ChatParticipantService:
 		await self.helper.get_participant_or_403(current_user_id, chat_id)
 
 		async with self.uow_factory() as uow:
-			participants = await uow.chat_participants.get_participants(chat_id)
+			participants = await uow.chat_participants.get_participants(chat_id, current_user_id)
 
 		validated_participants = [
 			ChatParticipantResponse.model_validate(participant, from_attributes=True)
@@ -314,7 +318,7 @@ class ChatParticipantService:
 
 		return {"detail": "User successfully leaved from chat"}
 
-	async def search_participant_in_chats_by_username(self, chat_id: UUID, current_user_id: UUID, username: str) -> list[ChatParticipantResponse]:
+	async def search_participant_in_chats_by_username(self, chat_id: UUID, current_user_id: UUID, query: str) -> list[ChatParticipantResponse]:
 		chat = await self.helper.get_chat_or_404(chat_id)
 		await self.helper.get_participant_or_403(current_user_id, chat_id)
 
@@ -324,7 +328,7 @@ class ChatParticipantService:
 			raise BadRequestException("Chat is not group, cannot search participants")
 
 		async with self.uow_factory() as uow:
-			participants = await uow.chat_participants.search_participants_in_chat(chat_id, username)
+			participants = await uow.chat_participants.search_participants_in_chat(chat_id, query, current_user_id)
 
 		logger.info("Successful response of participants in chat, chat id: %s", chat_id)
 

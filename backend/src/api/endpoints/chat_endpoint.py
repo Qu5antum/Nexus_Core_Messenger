@@ -29,16 +29,16 @@ async def get_chat_service(
 	return ChatService(uow_factory=uow_factory, redis_service=redis_service)
 
 
-@chat_route.post("/chat/private_chat/create", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
+@chat_route.post("/chat/private_chat/contact/{contact_id}", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
 async def create_private_chat(
-	phone_number: str,
+	contact_id: UUID,
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
 	chat_service: ChatService = Depends(get_chat_service)
 ):
-	return await chat_service.create_private_chat(phone_number, user.id)
+	return await chat_service.create_private_chat(contact_id, user.id)
 
 
-@chat_route.post("/chat/group_chat/create", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
+@chat_route.post("/chat/group_chat", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=201)
 async def create_group_chat(
 	title: str | None = Form(None),
 	description: str | None = Form(None),
@@ -66,7 +66,7 @@ async def search_chats(
 	)
 
 
-@chat_route.patch("/chat/{chat_id}/chat_update", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=200)
+@chat_route.patch("/chat/{chat_id}", dependencies=[Depends(limit_chat)], response_model=ChatResponse, status_code=200)
 async def update_chat(
 	chat_id: UUID,
 	title: str | None = Form(None),
@@ -92,15 +92,6 @@ async def get_chat_avatar(
 	chat_service: ChatService = Depends(get_chat_service)
 ):
 	return await chat_service.get_chat_avatar_image(chat_id=chat_id, user_id=user.id)
-
-
-@chat_route.delete("/chat/{chat_id}/delete", dependencies=[Depends(limit_chat)], status_code=200)
-async def delete_chat(
-	chat_id: UUID,
-	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chat_service: ChatService = Depends(get_chat_service)
-):
-	return await chat_service.delete_chat(chat_id, user.id)
 
 
 @chat_route.get("/chat/all", response_model=list[ChatResponse], status_code=200)

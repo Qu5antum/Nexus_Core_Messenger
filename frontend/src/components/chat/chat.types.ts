@@ -31,6 +31,7 @@ export type Participant = {
     user_id: string
     joined_at: string
     last_read_at?: string | null
+    alias?: string | null
     user?: ParticipantUser | null
 }
 

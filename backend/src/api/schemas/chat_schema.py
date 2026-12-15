@@ -34,6 +34,7 @@ class ChatParticipantResponse(BaseModel):
 	user_id: UUID
 	joined_at: datetime
 	last_read_at: datetime | None = None
+	alias: str | None = None
 	user: UserOut
 
 	model_config = ConfigDict(from_attributes=True)

@@ -1,4 +1,4 @@
-from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, DeclarativeBase, relationship
 from sqlalchemy import Enum as SQLEnum, Index
 from sqlalchemy.dialects.postgresql import UUID
@@ -52,9 +52,16 @@ class User(Base):
 
     description: Mapped[str] = mapped_column(nullable=True)
 
+    email: Mapped[str] = mapped_column(
+        unique=True, 
+        nullable=True, 
+        index=True
+    )
+
     phone_number: Mapped[str] = mapped_column(
         unique=True,
-        nullable=False
+        nullable=False,
+        index=True
     )
 
     is_active: Mapped[bool] = mapped_column(default=True, nullable=True)
@@ -71,7 +78,49 @@ class User(Base):
 
     participation_in_chats: Mapped[list['ChatParticipant']] = relationship(back_populates="user")
     messages: Mapped[list["Message"]] = relationship(back_populates="sender")
-    own_chats: Mapped[list['Chat']] = relationship(back_populates="owner")
+    own_chats: Mapped[list["Chat"]] = relationship(back_populates="owner")
+
+    contacts: Mapped[list["UserContact"]] = relationship(
+        foreign_keys="[UserContact.owner_id]",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+    )
+
+    contact_of: Mapped[list["UserContact"]] = relationship(
+        foreign_keys="[UserContact.contact_user_id]",
+        back_populates="contact_user",
+    )
+
+
+class UserContact(Base):
+    __tablename__ = "user_contacts"
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "contact_user_id", name="uq_user_contacts_owner_contact"),
+        CheckConstraint("owner_id != contact_user_id", name="ck_user_contacts_no_self"),
+    )
+
+    owner_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+    )
+
+    owner: Mapped["User"] = relationship(
+        foreign_keys=[owner_id],
+        back_populates="contacts",
+    )
+
+    contact_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+    )
+
+    contact_user: Mapped["User"] = relationship(
+        foreign_keys=[contact_user_id],
+        back_populates="contact_of",
+    )
+
+    alias: Mapped[str | None] = mapped_column(nullable=True, default=None)
 
 
 class Chat(Base):

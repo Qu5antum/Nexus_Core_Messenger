@@ -1,0 +1,50 @@
+# Version control
+.git
+.gitignore
+.gitattributes
+
+# Dependencies (rebuilt inside container)
+node_modules
+**/node_modules
+venv
+.venv
+env
+**/__pycache__
+*.pyc
+*.pyo
+*.egg-info/
+
+# Build output (recreated during build)
+dist
+build
+*.tsbuildinfo
+
+# Secrets — never bake into an image
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Docker & CI
+Dockerfile*
+docker-compose.yml
+.dockerignore
+.github/
+
+# Tests & coverage
+tests/
+coverage/
+.pytest_cache/
+.tox/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Docs & logs
+*.md
+docs/
+*.log   

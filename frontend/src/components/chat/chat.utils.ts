@@ -56,23 +56,22 @@ export const getParticipantUserId = (
     participant: Participant
 ) => participant.user?.id || participant.user_id
 
+export const normalizeParticipantId = (value: string | null | undefined) =>
+    value?.trim().toLowerCase() || ''
+
 export const getParticipantName = (
     participant: Participant
-) =>
-    participant.user?.username ||
-    participant.user?.phone_number ||
-    participant.user_id
+) => {
+    const alias = participant.alias?.trim()
+    const username = participant.user?.username?.trim()
+    const phoneNumber = participant.user?.phone_number?.trim()
+
+    return alias || username || phoneNumber || participant.user_id
+}
 
 export const getParticipantInitial = (
     participant: Participant
-) => {
-    const name =
-        participant.user?.username ||
-        participant.user?.phone_number ||
-        '?'
-
-    return name.charAt(0).toUpperCase()
-}
+) => getParticipantName(participant).charAt(0).toUpperCase()
 
 export const formatLastSeen = (
     lastSeenAt?: string | null

@@ -1,8 +1,12 @@
 import api from './client'
-import type { ApiDetailResponse, UserResponse } from './types'
+import type {
+    ApiDetailResponse,
+    CurrentUserProfile,
+    UserResponse,
+} from './types'
 
 export type User = UserResponse
-export type CurrentUserProfile = UserResponse
+export type { CurrentUserProfile } from './types'
 
 export const getUserProfile = async (
     userId: string
@@ -20,14 +24,15 @@ export const getUserAvatar = async (userId: string): Promise<string> => {
     return URL.createObjectURL(response.data)
 }
 
-export const getCurrentUserProfile = async (): Promise<UserResponse> => {
-    const response = await api.get<UserResponse>('/api/user/profile')
+export const getCurrentUserProfile = async (): Promise<CurrentUserProfile> => {
+    const response = await api.get<CurrentUserProfile>('/api/user/profile')
     return response.data
 }
 
 export type UpdateProfileData = {
     username?: string
     phoneNumber?: string
+    email?: string
     description?: string
     avatarFile?: File | null
 }
@@ -41,6 +46,9 @@ export const updateProfile = (
     }
     if (data.phoneNumber !== undefined) {
         formData.append('phone_number', data.phoneNumber)
+    }
+    if (data.email !== undefined) {
+        formData.append('email', data.email)
     }
     if (data.description !== undefined) {
         formData.append('description', data.description)

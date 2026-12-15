@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.user_schema import UserOut, UserUpdate
+from src.api.schemas.user_schema import CurrentUserOut, UserOut, UserUpdate
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.file_exception import FileNotFoundException
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -119,12 +119,12 @@ async def test_get_current_user_profile_returns_cached_profile() -> None:
     service, redis = make_user_service()
     user = make_user()
     cache_key = f"user:profile:{user.id}"
-    redis.get.return_value = UserOut.model_validate(user).model_dump_json()
+    redis.get.return_value = CurrentUserOut.model_validate(user).model_dump_json()
     service.helper.get_user_obj_or_404 = AsyncMock()
 
     result = await service.get_current_user_profile(user.id)
 
-    assert isinstance(result, UserOut)
+    assert isinstance(result, CurrentUserOut)
     assert result.id == user.id
     assert result.username == user.username
     assert result.phone_number == user.phone_number
@@ -144,7 +144,7 @@ async def test_get_current_user_profile_loads_and_caches_on_cache_miss() -> None
 
     result = await service.get_current_user_profile(user.id)
 
-    assert isinstance(result, UserOut)
+    assert isinstance(result, CurrentUserOut)
     assert result.id == user.id
     assert result.username == user.username
     assert result.phone_number == user.phone_number

@@ -28,7 +28,7 @@ async def get_message_service(
     return MessageService(uow_factory=uow_factory, redis_service=redis_service)
 
 
-@message_route.post("/chat/{chat_id}/message/send", dependencies=[Depends(limit_message)],  response_model=MessageResponse, status_code=201)
+@message_route.post("/chat/{chat_id}", dependencies=[Depends(limit_message)],  response_model=MessageResponse, status_code=201)
 async def send_message(
     chat_id: UUID,
     message: str | None = Form(None),
@@ -47,7 +47,7 @@ async def send_message(
         file=file
     )
 
-@message_route.put("/chat/{chat_id}/message/{message_id}/update", dependencies=[Depends(limit_message)], response_model=MessageResponse, status_code=200)
+@message_route.put("/chat/{chat_id}/message/{message_id}", dependencies=[Depends(limit_message)], response_model=MessageResponse, status_code=200)
 async def edit_message(
     chat_id: UUID,
     message_id: UUID,
@@ -63,7 +63,7 @@ async def edit_message(
     )
 
 
-@message_route.delete("/chat/{chat_id}/message/{message_id}/delete", dependencies=[Depends(limit_message)], status_code=200)
+@message_route.delete("/chat/{chat_id}/message/{message_id}", dependencies=[Depends(limit_message)], status_code=200)
 async def delete_message(
     chat_id: UUID,
     message_id: UUID,
@@ -130,7 +130,12 @@ async def forward_message(
         message_id=message_id
     )
 
-@message_route.post("/chat/{chat_id}/message/{message_id}/reply", dependencies=[Depends(limit_message)], status_code=201)
+@message_route.post(
+    "/chat/{chat_id}/message/{message_id}/reply", 
+    dependencies=[Depends(limit_message)], 
+    response_model=MessageResponse,
+    status_code=201
+)
 async def reply_to_message(
     chat_id: UUID,
     message_id: UUID,

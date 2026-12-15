@@ -74,7 +74,7 @@ export const sendMessage = (
     }
 
     return api
-        .post<MessageApiResponse>(`/api/chat/${chatId}/message/send`, formData)
+        .post<MessageApiResponse>(`/api/chat/${chatId}`, formData)
         .then(response => response.data)
 }
 
@@ -108,7 +108,7 @@ export const editMessage = (
 ): Promise<MessageApiResponse> =>
     api
         .put<MessageApiResponse>(
-            `/api/chat/${chatId}/message/${messageId}/update`,
+            `/api/chat/${chatId}/message/${messageId}`,
             { text }
         )
         .then(response => response.data)
@@ -118,9 +118,7 @@ export const deleteMessage = (
     messageId: string
 ): Promise<ApiDetailResponse> =>
     api
-        .delete<ApiDetailResponse>(
-            `/api/chat/${chatId}/message/${messageId}/delete`
-        )
+        .delete<ApiDetailResponse>(`/api/chat/${chatId}/message/${messageId}`)
         .then(response => response.data)
 
 export const searchMessages = (

@@ -4,7 +4,7 @@ from sqlalchemy.orm import selectinload
 from typing import Optional
 
 from .base_repository import BaseRepository
-from src.database.models import ChatParticipant, Chat
+from src.database.models import ChatParticipant, Chat, UserContact, User
 from src.api.schemas.chat_schema import ChatParticipantResponse
 
 
@@ -55,14 +55,58 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def get_participants(self, chat_id: UUID) -> list[ChatParticipant]:
-		result = await self.session.execute(
+	async def get_participants(
+		self,
+		chat_id: UUID,
+		current_user_id: UUID | None = None,
+	) -> list[ChatParticipantResponse]:
+		stmt = (
 			select(self.model)
 			.options(selectinload(self.model.user))
 			.where(self.model.chat_id == chat_id)
 		)
 
-		return result.scalars().all()
+		result = await self.session.execute(stmt)
+		participants = list(result.scalars().all())
+
+		if not participants:
+			return []
+
+		other_user_ids = [
+			p.user_id for p in participants if p.user_id != current_user_id
+		]
+
+		alias_by_contact_user_id: dict[UUID, str] = {}
+
+		if other_user_ids and current_user_id is not None:
+			contacts_result = await self.session.execute(
+				select(UserContact.contact_user_id, UserContact.alias)
+				.where(
+					UserContact.owner_id == current_user_id,
+					UserContact.contact_user_id.in_(other_user_ids),
+					UserContact.alias.is_not(None),
+				)
+			)
+
+			for contact_user_id, alias in contacts_result.all():
+				if alias and alias.strip():
+					alias_by_contact_user_id[contact_user_id] = alias.strip()
+
+		items: list[ChatParticipantResponse] = []
+
+		for participant in participants:
+			if not participant.user:
+				continue
+
+			alias = alias_by_contact_user_id.get(participant.user_id)
+			
+			items.append(
+				ChatParticipantResponse.model_validate(participant).model_copy(
+					update={"alias": alias}
+				)
+			)
+
+		return items
 
 	async def get_user_participant_in_chats(self, user_id: UUID) -> list[ChatParticipant]:
 		result = await self.session.execute(
@@ -90,8 +134,13 @@ class ChatParticipantRepository(BaseRepository):
 
 		return await self.session.scalar(stmt)
 
-	async def search_participants_in_chat(self, chat_id: UUID, username: str) -> list[ChatParticipantResponse]:
-		query = username.strip().lower()
+	async def search_participants_in_chat(
+		self,
+		chat_id: UUID,
+		search_query: str,
+		current_user_id: UUID,
+	) -> list[ChatParticipantResponse]:
+		query = search_query.strip().lower()
 
 		stmt = (
 			select(self.model)
@@ -101,17 +150,54 @@ class ChatParticipantRepository(BaseRepository):
 		)
 
 		result = await self.session.execute(stmt)
-		participants = result.scalars().all()
+		participants = list(result.scalars().all())
+
+		if not participants:
+			return []
+
+		other_user_ids = [
+			p.user_id for p in participants if p.user_id != current_user_id
+		]
+
+		alias_by_contact_user_id: dict[UUID, str] = {}
+
+		if other_user_ids:
+			contacts_result = await self.session.execute(
+				select(UserContact.contact_user_id, UserContact.alias)
+				.where(
+					UserContact.owner_id == current_user_id,
+					UserContact.contact_user_id.in_(other_user_ids),
+					UserContact.alias.is_not(None),
+				)
+			)
+
+			for contact_user_id, alias in contacts_result.all():
+				if alias and alias.strip():
+					alias_by_contact_user_id[contact_user_id] = alias.strip()
 
 		items: list[ChatParticipantResponse] = []
 
 		for participant in participants:
 			user_obj = participant.user
-			resolved_username = (user_obj.username or "") if user_obj else ""
 
-			if query and query not in resolved_username.lower():
+			if not user_obj:
 				continue
 
-			items.append(ChatParticipantResponse.model_validate(participant))
+			username = user_obj.username or ""
+			alias = alias_by_contact_user_id.get(participant.user_id)
+
+			if query:
+				matches_alias = bool(alias and query in alias.lower())
+				matches_username = query in username.lower()
+
+				if not (matches_alias or matches_username):
+					continue
+
+			items.append(
+				ChatParticipantResponse.model_validate(participant).model_copy(
+					update={"alias": alias}
+				)
+			)
 
 		return items
+	

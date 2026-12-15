@@ -23,6 +23,7 @@ import type {
 import {
     errorMessage,
     getParticipantUserId,
+    normalizeParticipantId,
 } from './chat.utils'
 
 const MESSAGE_PAGE_SIZE = 50
@@ -92,7 +93,9 @@ export function useChatData({
             setOnlineUsers(previousOnline => {
                 const nextOnline = new Set<string>()
                 for (const participant of loadedParticipants) {
-                    const userId = getParticipantUserId(participant)
+                    const userId = normalizeParticipantId(
+                        getParticipantUserId(participant)
+                    )
                     if (!userId) {
                         continue
                     }
@@ -446,13 +449,13 @@ export function useChatData({
         [userAvatarUrls]
     )
 
-    const addChatParticipant = async (phone: string) => {
-        if (!phone || !chatId) {
+    const addChatParticipant = async (contactId: string) => {
+        if (!contactId || !chatId) {
             return false
         }
         try {
             setError(null)
-            await addParticipant(chatId, phone)
+            await addParticipant(chatId, contactId)
             const loadedParticipants = await getParticipants(chatId)
             applyParticipants(loadedParticipants)
             return true
@@ -490,7 +493,7 @@ export function useChatData({
         }
     }
 
-    const leaveCurrentChat = async () => {
+	const leaveCurrentChat = async () => {
         if (!chatId) {
             return
         }
@@ -504,18 +507,34 @@ export function useChatData({
         } catch (cause) {
             console.error(cause)
             setError(errorMessage(cause))
-        }
-    }
+		}
+	}
 
-    return {
+	const refreshChat = useCallback(async () => {
+		if (!chatId) {
+			return
+		}
+
+		try {
+			const refreshedChat = await getChat(chatId)
+			if (activeChatIdRef.current === chatId) {
+				setChat(refreshedChat)
+			}
+		} catch (cause) {
+			console.error('Failed to refresh chat after chat:update:', cause)
+		}
+	}, [chatId])
+
+	return {
         messages,
         setMessages,
         messagesListRef,
         hasMoreMessages,
         isLoadingMore,
         handleMessagesScroll,
-        loadMessagesUntil,
-        chat,
+		loadMessagesUntil,
+		refreshChat,
+		chat,
         participants,
         setParticipants,
         loading,

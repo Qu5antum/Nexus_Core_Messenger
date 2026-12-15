@@ -39,7 +39,6 @@ export default function Chat() {
     const highlightTimerRef = useRef<number | null>(null)
     const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null)
     const [pendingJumpId, setPendingJumpId] = useState<string | null>(null)
-    const [newParticipantPhone, setNewParticipantPhone] = useState('')
 
     const registerMessageElement = useCallback(
         (messageId: string, element: HTMLDivElement | null) => {
@@ -144,7 +143,8 @@ export default function Chat() {
 			setParticipants: chatData.setParticipants,
 			scrollToBottom: scrollToBottomIfNear,
 			onParticipantRemoved: handleParticipantRemoved,
-	})
+			onChatUpdated: chatData.refreshChat,
+		})
 
     const currentUsername = localStorage.getItem('username') || ''
     const isGroupChat = chatData.chat?.is_group === true
@@ -161,6 +161,7 @@ export default function Chat() {
     const privateUserId =
         privateUser?.id || privateParticipant?.user_id || ''
     const privateUserName =
+        privateParticipant?.alias?.trim() ||
         privateUser?.username ||
         privateUser?.phone_number ||
         'Пользователь'
@@ -174,14 +175,13 @@ export default function Chat() {
         ? chatData.chat?.title || 'Группа'
         : privateUserName || chatData.chat?.title || 'Чат'
 
-    const handleAddParticipant = async () => {
-        const phone = newParticipantPhone.trim()
-        if (!phone || !chatId) {
-            return
+    const handleAddParticipant = async (contactId: string) => {
+        const normalizedContactId = contactId.trim()
+        if (!normalizedContactId || !chatId) {
+            return false
         }
-        if (await chatData.addChatParticipant(phone)) {
-            setNewParticipantPhone('')
-        }
+        const added = await chatData.addChatParticipant(normalizedContactId)
+        return added
     }
 
     const handleParticipantClick = (userId: string) => {
@@ -294,11 +294,7 @@ export default function Chat() {
                         onlineUsers={chatData.onlineUsers}
                         userAvatarUrls={chatData.userAvatarUrls}
                         isOwner={isOwner}
-                        newParticipantPhone={newParticipantPhone}
-                        onPhoneChange={setNewParticipantPhone}
-                        onAddParticipant={() =>
-                            void handleAddParticipant()
-                        }
+                        onAddParticipant={handleAddParticipant}
                         onRemoveParticipant={(participant: Participant) =>
                             void chatData.removeChatParticipant(participant)
                         }
