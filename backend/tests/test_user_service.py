@@ -6,7 +6,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.api.schemas.user_schema import CurrentUserOut, UserOut, UserUpdate
+from src.api.schemas.user_schema import CurrentUserOut, UserUpdate
+from src.api.schemas.user_profile_schema import UserProfileResponse
+from src.core.config import settings
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.file_exception import FileNotFoundException
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -58,19 +60,37 @@ def make_update_profile_service() -> tuple[UserService, AsyncMock, MagicMock]:
 async def test_get_user_profile_by_id_returns_cached_profile() -> None:
     service, redis = make_user_service()
     user = make_user()
-    cached_profile = UserOut.model_validate(user).model_dump_json()
+    current_user_id = uuid4()
+    cached_profile = UserProfileResponse(
+        id=user.id,
+        username=user.username,
+        phone_number=user.phone_number,
+        description=user.description,
+        avatar_url=user.avatar_url,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+        contacts=[
+            {
+                "id": uuid4(),
+                "owner_id": current_user_id,
+                "contact_user_id": user.id,
+                "alias": "Alice",
+            }
+        ],
+    ).model_dump_json()
     redis.get.return_value = cached_profile
-    service.helper.get_user_obj_or_404 = AsyncMock()
 
-    result = await service.get_user_profile_by_id(user.id)
+    result = await service.get_user_profile_by_id(
+        user.id,
+        current_user_id,
+    )
 
-    assert isinstance(result, UserOut)
+    assert isinstance(result, UserProfileResponse)
     assert result.id == user.id
     assert result.username == "alice"
     assert result.phone_number == "+15550000001"
     assert result.description == "Test profile"
     redis.get.assert_awaited_once_with(f"user:{user.id}")
-    service.helper.get_user_obj_or_404.assert_not_awaited()
     redis.set.assert_not_awaited()
 
 
@@ -78,22 +98,46 @@ async def test_get_user_profile_by_id_returns_cached_profile() -> None:
 async def test_get_user_profile_by_id_loads_and_caches_on_cache_miss() -> None:
     service, redis = make_user_service()
     user = make_user()
+    current_user_id = uuid4()
+    profile = UserProfileResponse(
+        id=user.id,
+        username=user.username,
+        phone_number=user.phone_number,
+        description=user.description,
+        avatar_url=user.avatar_url,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+        contacts=[],
+    )
     redis.get.return_value = None
-    service.helper.get_user_obj_or_404 = AsyncMock(return_value=user)
+    uow = MagicMock()
+    uow.__aenter__ = AsyncMock(return_value=uow)
+    uow.__aexit__ = AsyncMock(return_value=False)
+    uow.users = MagicMock()
+    uow.users.get_user_profile_with_alias = AsyncMock(
+        return_value=profile
+    )
+    service.uow_factory = MagicMock(return_value=uow)
 
-    result = await service.get_user_profile_by_id(user.id)
+    result = await service.get_user_profile_by_id(
+        user.id,
+        current_user_id,
+    )
 
-    assert isinstance(result, UserOut)
+    assert isinstance(result, UserProfileResponse)
     assert result.id == user.id
     assert result.username == user.username
     assert result.phone_number == user.phone_number
     assert result.description == user.description
     redis.get.assert_awaited_once_with(f"user:{user.id}")
-    service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id=user.id)
+    uow.users.get_user_profile_with_alias.assert_awaited_once_with(
+        user.id,
+        current_user_id,
+    )
     redis.set.assert_awaited_once_with(
         f"user:{user.id}",
         result.model_dump_json(),
-        expire_seconds=300,
+        expire_seconds=settings.TTL_SECONDS_5_MINUTE,
     )
 
 
@@ -101,16 +145,28 @@ async def test_get_user_profile_by_id_loads_and_caches_on_cache_miss() -> None:
 async def test_get_user_profile_by_id_propagates_not_found_and_does_not_cache() -> None:
     service, redis = make_user_service()
     user_id = uuid4()
+    current_user_id = uuid4()
     redis.get.return_value = None
-    service.helper.get_user_obj_or_404 = AsyncMock(
+    uow = MagicMock()
+    uow.__aenter__ = AsyncMock(return_value=uow)
+    uow.__aexit__ = AsyncMock(return_value=False)
+    uow.users = MagicMock()
+    uow.users.get_user_profile_with_alias = AsyncMock(
         side_effect=NotFoundException("User not found")
     )
+    service.uow_factory = MagicMock(return_value=uow)
 
     with pytest.raises(NotFoundException, match="User not found"):
-        await service.get_user_profile_by_id(user_id)
+        await service.get_user_profile_by_id(
+            user_id,
+            current_user_id,
+        )
 
     redis.get.assert_awaited_once_with(f"user:{user_id}")
-    service.helper.get_user_obj_or_404.assert_awaited_once_with(user_id=user_id)
+    uow.users.get_user_profile_with_alias.assert_awaited_once_with(
+        user_id,
+        current_user_id,
+    )
     redis.set.assert_not_awaited()
 
 

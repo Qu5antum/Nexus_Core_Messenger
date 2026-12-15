@@ -13,6 +13,7 @@ class UserProfileResponse(BaseModel):
     avatar_url: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
-    contacts: list[UserContactPreviewResponse] = None
+    contacts: list[UserContactPreviewResponse] = []
     
     model_config = ConfigDict(from_attributes=True)
+    

@@ -11,6 +11,7 @@ from src.api.schemas.user_schema import UserUpdate, CurrentUserOut
 from src.api.schemas.user_profile_schema import UserProfileResponse
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
+from src.exception_handlers.bad_request_exception import BadRequestException
 from src.services.file_service import FileService
 from .helper import Helper
 from src.exception_handlers.file_exception import FileNotFoundException
@@ -37,6 +38,11 @@ class UserService:
         return f"user:profile:{current_user_id}"
 
     async def get_user_profile_by_id(self, user_id: UUID, current_user_id: UUID) -> UserProfileResponse:
+        if user_id == current_user_id:
+            logger.warning("User cannot get his own user profile: %s", current_user_id)
+
+            raise BadRequestException("User cannot get his own user profile")
+        
         cache_key = self._get_user_by_id_cache_key(user_id)
 
         cached_data = await self.redis.get(cache_key)
@@ -54,7 +60,7 @@ class UserService:
         await self.redis.set(
             cache_key,
             response.model_dump_json(),
-            expire_seconds=300
+            expire_seconds=settings.TTL_SECONDS_5_MINUTE
         )
 
         logger.info(f"Successful response of user by id, user_id: {user_id}")
