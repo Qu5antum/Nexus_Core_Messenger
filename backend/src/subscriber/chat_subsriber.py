@@ -36,7 +36,7 @@ class ChatSubscriber:
         while self.running:
             try:
                 self.pubsub = await self.redis.pubsub()
-                
+
                 await self.pubsub.psubscribe("chat:*")
 
                 logger.info("ChatSubscriber connected; subscribed to chat:*")
@@ -116,17 +116,16 @@ class ChatSubscriber:
                 "message_deleted",
                 "chat.read",
                 "participant.add",
-                "participant.remove",
-                "participant.leave",
-                "chat:update",
-                "chat:delete"
+				"participant.remove",
+				"participant.leave",
+				"chat:update",
             }:
                 await self.broadcast_chat_event(payload, redis_message.get("channel"))
 
             elif event_type == "typing":
                 # Typing events are not currently forwarded by this subscriber.
                 return
-            
+
             else:
                 logger.warning("Unknown chat event type: %s", event_type)
 
@@ -150,23 +149,24 @@ class ChatSubscriber:
         if not chat_id_value:
             logger.warning("Chat event has no chat_id: %s", payload.get("type"))
             return
-        
+
         chat_id = UUID(str(chat_id_value))
         user_ids = []
 
-        if payload.get("type") == "chat:delete" and payload.get("user_ids"):
+        if payload.get("type") in {"chat:update"} and payload.get("user_ids"):
             user_ids = [UUID(str(user_id)) for user_id in payload["user_ids"]]
             await self.manager.send_to_users(user_ids, payload)
             recipient_count = len(user_ids)
 
             logger.info(
-                "Chat deletion event delivered to participants",
+                "Chat event delivered to explicit participants",
                 extra={
                     "chat_id": str(chat_id),
                     "event_type": payload.get("type"),
                     "recipient_count": recipient_count,
                 },
             )
+
             return
 
         # a temporary solution to warn the user about the deletion of a chat (Will change)
@@ -177,7 +177,7 @@ class ChatSubscriber:
                 participants = await self.participant_repo.get_participants(chat_id)
                 user_ids = [participant.user_id for participant in participants]
                 await self.manager.send_to_users(user_ids, payload)
-                
+
             except Exception:
                 logger.exception(
                     "Failed to notify remaining chat participants about participant event",
@@ -191,6 +191,7 @@ class ChatSubscriber:
                     "user_id": str(target_user_id),
                     "message": "Вы были удалены из группы",
                 }
+
             else:
                 target_payload = payload
 
@@ -203,7 +204,7 @@ class ChatSubscriber:
             user_ids = [participant.user_id for participant in participants]
             await self.manager.send_to_users(user_ids, payload)
             recipient_count = len(user_ids)
-        
+
         logger.info(
             "Chat event delivered to participants",
             extra={

@@ -247,7 +247,7 @@ class ChatService:
 					user_id,
 				)
 
-		await self.chat_publisher.publish_chat_update(chat_id)
+			await self.chat_publisher.publish_chat_update(chat_id, user_ids)
 
 		logger.info("Chat update event pulished: %s", chat_id)
 
@@ -261,97 +261,37 @@ class ChatService:
 
 		return response
 
-	async def delete_chat(self, chat_id: UUID, current_user_id: UUID) -> dict[str, str]:
-		chat = await self.helper.get_chat_or_404(chat_id)
-
-		if not chat.is_group:
-			logger.warning(
-				"Chat is private you can't delete it",
-				extra={"chat_id": str(chat_id)}
-			)
-
-			raise BadRequestException("Chat is private you can't delete it")
-		
-		await self.helper.get_owner_or_403(current_user_id, chat_id)
-
-		avatar_url = chat.chat_avatar_url
-		
-		try:
-			async with self.uow_factory() as uow:
-				user_ids = await uow.chat_participants.get_user_ids_by_chat_id(chat_id)
-
-				await uow.chats.delete(chat)
-							
-		except (SQLAlchemyError, IntegrityError) as e:
-			logger.error(
-				f"Database error, chat not deleted: {e}",
-				exc_info=True,
-				extra={"chat_id": str(chat_id)}
-			)
-
-			raise DatabaseException("Database error, chat not deleted") from e
-
-		if avatar_url:
-			await self.file_service.delete_file(file_key=chat.chat_avatar_url)
-		
-		for user_id in user_ids:
-			await self.redis.delete(self._get_user_chat_by_id_cach_key(chat_id, user_id))
-			await self.redis.delete(self._get_user_chats_cache_key(user_id))
-			await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
-
-			logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
-		
-		await self.chat_publisher.publish_delete_chat(chat_id, user_ids)
-
-		logger.info("Chat delete event pulished: %s", chat_id)
-
-		logger.info(
-			"Chat successfully deleted",
-			extra={"chat_id": str(chat_id)}
-		)
-
-		return {"detail": "Chat successfully deleted"}
-
+	# a temporary method for admins to delete chats; this will change later
 	async def delete_chat_for_admin(self, chat_id: UUID) -> dict[str, str]:
-		chat = await self.helper.get_chat_or_404(chat_id)
-
-		avatar_url = chat.chat_avatar_url
-
 		try:
 			async with self.uow_factory() as uow:
-				user_ids = await uow.chat_participants.get_user_ids_by_chat_id(chat_id)
+				chat = await uow.chats.get(chat_id)
+				if not chat:
+					raise NotFoundException("Chat not found")
 
+				user_ids = await uow.chat_participants.get_user_ids_by_chat_id(chat_id)
+				avatar_url = chat.chat_avatar_url
 				await uow.chats.delete(chat)
-			
 
 		except (SQLAlchemyError, IntegrityError) as e:
 			logger.error(
-				f"Database error, chat not deleted: {e}",
+				"Database error, chat not deleted: %s",
+				e,
+				extra={"chat_id": str(chat_id)},
 				exc_info=True,
-				extra={"chat_id": str(chat_id)}
 			)
-
-			raise DatabaseException("Database error, chat not deleted") from e
-
-		if avatar_url:
-			await self.file_service.delete_file(file_key=chat.chat_avatar_url)
-
+			raise DatabaseException("Chat not deleted") from e
 
 		for user_id in user_ids:
 			await self.redis.delete(self._get_user_chat_by_id_cach_key(chat_id, user_id))
 			await self.redis.delete(self._get_user_chats_cache_key(user_id))
 			await self.redis.delete(self._get_common_chats_of_user_cache_key(user_id))
 
-			logger.info(f"User chats deleted from redis cache, chat_id: {chat_id}, user_id: {user_id}")
+		if avatar_url:
+			await self.file_service.delete_file(file_key=avatar_url)
 
-		await self.chat_publisher.publish_delete_chat(chat_id, user_ids)
-
-		logger.info(
-			"Chat successfully deleted",
-			extra={"chat_id": str(chat_id)}
-		)
-
-		return {"detail": "Chat successfully deleted"}
+		logger.info("Chat deleted by admin: %s", chat_id)
+		return {"detail": "Chat deleted"}
 
 	async def get_chat_by_id(self, chat_id: UUID, current_user_id: UUID) -> ChatResponse:
 		await self.helper.get_chat_or_404(chat_id)

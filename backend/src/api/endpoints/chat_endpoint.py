@@ -94,15 +94,6 @@ async def get_chat_avatar(
 	return await chat_service.get_chat_avatar_image(chat_id=chat_id, user_id=user.id)
 
 
-@chat_route.delete("/chat/{chat_id}", dependencies=[Depends(limit_chat)], status_code=200)
-async def delete_chat(
-	chat_id: UUID,
-	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
-	chat_service: ChatService = Depends(get_chat_service)
-):
-	return await chat_service.delete_chat(chat_id, user.id)
-
-
 @chat_route.get("/chat/all", response_model=list[ChatResponse], status_code=200)
 async def get_chats(
 	user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),

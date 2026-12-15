@@ -92,11 +92,6 @@ export const getChat = (chatId: string): Promise<ChatResponse> =>
         .get<ChatResponse>(`/api/chat/${chatId}`)
         .then(response => response.data)
 
-export const deleteChat = (chatId: string): Promise<ApiDetailResponse> =>
-    api
-        .delete<ApiDetailResponse>(`/api/chat/${chatId}`)
-        .then(response => response.data)
-
 export const addParticipant = (
     chatId: string,
     contactId: string

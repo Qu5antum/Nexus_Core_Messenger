@@ -14,11 +14,10 @@ import {
 } from 'react-router-dom'
 import {
     getChats,
-    getChatAvatar,
-    createGroupChat,
-    updateChat,
-    deleteChat,
-    getUnreadMessagesCount,
+		getChatAvatar,
+		createGroupChat,
+		updateChat,
+		getUnreadMessagesCount,
     searchChats,
 } from '../api/chats'
 import type { ChatResponse } from '../api/types'
@@ -63,7 +62,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
     const [editingFile, setEditingFile] = useState<File | null>(null)
     const [editingPreview, setEditingPreview] = useState<string | null>(null)
     const [editingLoading, setEditingLoading] = useState(false)
-    const [deletingChatId, setDeletingChatId] = useState<string | null>(null)
 
     const navigate = useNavigate()
     const { chatId } = useParams()
@@ -274,9 +272,12 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
 								String(activeChatIdRef.current || '').toLowerCase()
 						) {
 							navigate('/')
-						}
-						void reloadChatsRef.current()
-						return
+							}
+							void reloadChatsRef.current()
+							window.setTimeout(() => {
+								void reloadChatsRef.current()
+							}, 350)
+							return
 					}
 					const senderId = String(
                         messageEvent.data?.sender_id || ''
@@ -558,42 +559,6 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         }
     }
 
-    const handleDelete = async (chat: Chat) => {
-        if (!chat.is_group || chat.owner_id !== currentUserId) {
-            setError('Только владелец может удалить чат')
-            return
-        }
-        const confirmed = window.confirm(
-            `Удалить группу "${getChatName(chat)}"?\n\nВсе сообщения и данные группы будут удалены.`
-        )
-        if (!confirmed) {
-            return
-        }
-        try {
-            setDeletingChatId(chat.id)
-            setError(null)
-            await deleteChat(chat.id)
-            revokeAvatarUrl(chat.avatar)
-            setChats((prev) =>
-                prev.filter((item) => item.id !== chat.id)
-            )
-            if (String(chat.id) === String(chatId)) {
-                navigate('/')
-            }
-        } catch (e: any) {
-            console.error(e)
-            setError(
-                String(
-                    e?.response?.data?.detail ||
-                    e?.response?.data ||
-                    e
-                )
-            )
-        } finally {
-            setDeletingChatId(null)
-        }
-    }
-
     const editingChat = editingChatId
         ? chats.find(chat => chat.id === editingChatId)
         : null
@@ -665,9 +630,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                         const name = getChatName(chat)
                         const isActive = String(chat.id) === String(chatId)
                         const isOwner = chat.is_group && chat.owner_id === currentUserId
-                        const isDeleting = deletingChatId === chat.id
-
-                        return (
+						return (
                             <div key={chat.id} className={`chat-item-wrapper ${isActive ? 'active' : ''}`}>
                                 <Link to={`/chat/${chat.id}`} className={`chat-item ${isActive ? 'active' : ''}`}>
                                     <div className="chat-avatar">
@@ -685,10 +648,9 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                                     </div>
                                 </Link>
                                 {isOwner && (
-                                    <div className="chat-actions" onClick={(e) => e.stopPropagation()}>
-                                        <button type="button" title="Редактировать чат" onClick={() => handleStartEdit(chat)}>✎</button>
-                                        <button type="button" title="Удалить чат" onClick={() => handleDelete(chat)} disabled={isDeleting}>{isDeleting ? '...' : '×'}</button>
-                                    </div>
+									<div className="chat-actions" onClick={(e) => e.stopPropagation()}>
+										<button type="button" title="Редактировать чат" onClick={() => handleStartEdit(chat)}>✎</button>
+									</div>
                                 )}
                             </div>
                         )

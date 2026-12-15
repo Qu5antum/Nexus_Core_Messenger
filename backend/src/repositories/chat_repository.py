@@ -6,7 +6,7 @@ from typing import Optional
 from src.database.db import AsyncSession
 from .base_repository import BaseRepository
 from src.repositories.user_repository import UserRepository
-from src.database.models import Chat, ChatParticipant, UserContact, User
+from src.database.models import Chat, ChatParticipant, UserContact, User, Message
 from src.api.schemas.chat_schema import ChatResponse
 
 
@@ -260,4 +260,3 @@ class ChatRepository(BaseRepository):
 			)
 
 		return items
-	
