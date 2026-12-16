@@ -3,13 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom'
 import ChatComposer from './ChatComposer'
 import ChatHeader from './ChatHeader'
 import ChatMessages from './ChatMessages'
-import ChatSidebar from './ChatSidebar'
 import ForwardModal from './ForwardModal'
-import type { Participant, Message } from './chat.types'
+import type { Message } from './chat.types'
 import { forwardMessage } from '../../api/messages'
 import {
     formatLastSeen,
     getParticipantUserId,
+    normalizeParticipantId,
 } from './chat.utils'
 import { useChatAttachments } from './useChatAttachments'
 import { useChatData } from './useChatData'
@@ -148,13 +148,11 @@ export default function Chat() {
 
     const currentUsername = localStorage.getItem('username') || ''
     const isGroupChat = chatData.chat?.is_group === true
-    const isOwner =
-        isGroupChat && chatData.chat?.owner_id === currentUserId
-
     const privateParticipant = !isGroupChat
         ? chatData.participants.find(
               participant =>
-                  getParticipantUserId(participant) !== currentUserId
+                  normalizeParticipantId(getParticipantUserId(participant)) !==
+                  normalizeParticipantId(currentUserId)
           )
         : null
     const privateUser = privateParticipant?.user
@@ -166,7 +164,7 @@ export default function Chat() {
         privateUser?.phone_number ||
         'Пользователь'
     const privateUserOnline = privateUserId
-        ? chatData.onlineUsers.has(privateUserId) ||
+        ? chatData.onlineUsers.has(normalizeParticipantId(privateUserId)) ||
           privateUser?.is_online === true
         : false
     const privateUserLastSeen = privateUser?.last_seen_at || null
@@ -174,23 +172,6 @@ export default function Chat() {
     const title = isGroupChat
         ? chatData.chat?.title || 'Группа'
         : privateUserName || chatData.chat?.title || 'Чат'
-
-    const handleAddParticipant = async (contactId: string) => {
-        const normalizedContactId = contactId.trim()
-        if (!normalizedContactId || !chatId) {
-            return false
-        }
-        const added = await chatData.addChatParticipant(normalizedContactId)
-        return added
-    }
-
-    const handleParticipantClick = (userId: string) => {
-        if (userId === currentUserId) {
-            navigate('/profile')
-            return
-        }
-        navigate(`/profile/${userId}`)
-    }
 
     const renderChatMessages = (mode: 'list' | 'search') => (
         <ChatMessages
@@ -235,6 +216,7 @@ export default function Chat() {
                 isGroupChat={isGroupChat}
                 privateUserId={privateUserId}
                 privateUserOnline={privateUserOnline}
+                onlineUsers={chatData.onlineUsers}
                 privateUserLastSeen={privateUserLastSeen}
                 participantCount={chatData.participants.length}
                 searchText={messageActions.searchText}
@@ -245,6 +227,7 @@ export default function Chat() {
                 onSearch={() => void messageActions.handleSearch()}
                 onClearSearch={messageActions.handleClearSearch}
                 formatLastSeen={formatLastSeen}
+                onOpenDetails={() => navigate(`/chat/${chatId}/details`)}
             />
 
             {renderChatMessages('search')}
@@ -285,25 +268,6 @@ export default function Chat() {
                     />
                 </section>
 
-                {isGroupChat && (
-                    <ChatSidebar
-                        key={chatId}
-                        chatId={chatId}
-                        currentUserId={currentUserId}
-                        participants={chatData.participants}
-                        onlineUsers={chatData.onlineUsers}
-                        userAvatarUrls={chatData.userAvatarUrls}
-                        isOwner={isOwner}
-                        onAddParticipant={handleAddParticipant}
-                        onRemoveParticipant={(participant: Participant) =>
-                            void chatData.removeChatParticipant(participant)
-                        }
-                        onLeaveChat={() =>
-                            void chatData.leaveCurrentChat()
-                        }
-                        onParticipantClick={handleParticipantClick}
-                    />
-                )}
             </div>
 
             <ForwardModal

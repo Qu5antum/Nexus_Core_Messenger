@@ -16,6 +16,13 @@ export type CreateContactRequest = {
     alias?: string | null
 }
 
+export type UserContactPrviewResponse = {
+    id: string
+    owner_id: string
+    contact_user_id: string
+    alias: string | null
+}
+
 export const getContacts = (): Promise<UserContact[]> =>
     api.get<UserContact[]>('/api/user/contact/all').then(response => response.data)
 

@@ -16,6 +16,7 @@ type ChatHeaderProps = {
     onSearch: () => void
     onClearSearch: () => void
     formatLastSeen: (value?: string | null) => string
+    onOpenDetails: () => void
 }
 
 const normalizeId = (value: unknown): string =>
@@ -39,6 +40,7 @@ export default function ChatHeader({
     onSearch,
     onClearSearch,
     formatLastSeen,
+    onOpenDetails,
 }: ChatHeaderProps) {
     const normalizedUserId = normalizeId(privateUserId)
     const isOnline =
@@ -47,11 +49,20 @@ export default function ChatHeader({
 
     return (
         <div className="chat-header">
-            <div className="chat-header-info">
-                <h2>{title}</h2>
+            <button
+                type="button"
+                className="chat-header-info"
+                onClick={onOpenDetails}
+                aria-label={`Открыть информацию о чате «${title}»`}
+                title="Открыть информацию о чате"
+            >
+                <span className="chat-header-title-row">
+                    <h2>{title}</h2>
+                    <span className="chat-header-info-badge" aria-hidden="true">i</span>
+                </span>
 
                 {!isGroupChat && privateUserId && (
-                    <div className="chat-presence">
+                    <span className="chat-presence">
                         {isOnline ? (
                             <span className="chat-status online">
                                 <span className="online-dot" />
@@ -62,15 +73,16 @@ export default function ChatHeader({
                                 {formatLastSeen(privateUserLastSeen)}
                             </span>
                         )}
-                    </div>
+                    </span>
                 )}
 
                 {isGroupChat && (
-                    <p className="chat-meta">
+                    <span className="chat-meta">
                         Участников: {participantCount}
-                    </p>
+                    </span>
                 )}
-            </div>
+                <span className="chat-header-open-hint">Открыть информацию</span>
+            </button>
 
             <div className="chat-search">
                 <input

@@ -5,13 +5,15 @@ import type {
     UserResponse,
 } from './types'
 
+import type { UserProfileResponse } from './types'
+
 export type User = UserResponse
 export type { CurrentUserProfile } from './types'
 
 export const getUserProfile = async (
     userId: string
-): Promise<UserResponse> => {
-    const response = await api.get<UserResponse>(
+): Promise<UserProfileResponse> => {
+    const response = await api.get<UserProfileResponse>(
         `/api/user/${userId}/profile`
     )
     return response.data

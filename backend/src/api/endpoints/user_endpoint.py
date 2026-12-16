@@ -4,7 +4,8 @@ from typing import Callable
 from pydantic import EmailStr
 
 from src.services.user_service import UserService
-from src.api.schemas.user_schema import UserOut, UserUpdate, CurrentUserOut
+from src.api.schemas.user_schema import UserUpdate, CurrentUserOut
+from src.api.schemas.user_profile_schema import UserProfileResponse
 from src.database.models import User, UserRole
 from src.api.dependencies.require_role_dependency import require_roles
 from src.redis.redis_service import RedisService
@@ -69,13 +70,13 @@ async def get_current_user_avatar_image(
     return await user_service.get_user_avatar_profile(user_id=user.id)
 
 
-@user_route.get("/user/{user_id}/profile", response_model=UserOut, status_code=200)
+@user_route.get("/user/{user_id}/profile", response_model=UserProfileResponse, status_code=200)
 async def get_user_profile(
     user_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     user_service: UserService = Depends(get_user_service)
 ):
-    return await user_service.get_user_profile_by_id(user_id)
+    return await user_service.get_user_profile_by_id(user_id, user.id)
 
 
 @user_route.get("/user/{user_id}/avatar", status_code=200)
