@@ -67,7 +67,9 @@ class MessageRepository(BaseRepository):
             select(self.model)
             .options(
                 selectinload(self.model.attachments),
-                selectinload(self.model.sender)
+                selectinload(self.model.sender),
+                selectinload(self.model.reply_to_message).selectinload(self.model.sender),
+                selectinload(self.model.reply_to_message).selectinload(self.model.attachments)
             )
             .where(
                 self.model.chat_id == chat_id,
@@ -128,14 +130,16 @@ class MessageRepository(BaseRepository):
 
         return message_count or 0
 
-    async def get_message_by_user_id(self, user_id: UUID, message_id: UUID) -> Optional[Message]:
+    async def get_message_with_attachments_with_sender_and_reply(self, message_id: UUID) -> Optional[Message]:
         result = await self.session.execute(
             select(self.model)
-            .options(selectinload(self.model.attachments))
-            .where(
-                self.model.sender_id == user_id,
-                self.model.id == message_id
+            .options(
+                selectinload(self.model.attachments),
+                selectinload(self.model.sender),
+                selectinload(self.model.reply_to_message)
             )
+            .where(self.model.id == message_id)
         )
 
         return result.scalar_one_or_none()
+    

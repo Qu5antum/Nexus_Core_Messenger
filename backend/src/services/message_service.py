@@ -12,6 +12,7 @@ from src.api.schemas.message_schema import MessageRequest, MessageResponse, Mess
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.bad_request_exception import BadRequestException
+from src.exception_handlers.access_denied_exception import AccessDeniedException
 from .helper import Helper
 from src.publisher.chat_publisher import ChatPublisher
 from src.redis.redis_service import RedisService
@@ -477,13 +478,11 @@ class MessageService:
     async def forward_message(self, current_user_id: UUID, chat_ids: list[UUID], message_id: UUID) -> dict[str, str]:
         unique_chat_ids = list(set(chat_ids))
         chats_to_invalidate: list = []
+        messages_to_publish: list[MessageResponse] = []
 
         try:
             async with self.uow_factory() as uow:
-                message = await uow.messages.get_message_by_user_id(
-                    user_id=current_user_id,
-                    message_id=message_id,
-                )
+                message = await uow.messages.get_message_with_attachments_with_sender_and_reply(message_id)
 
                 if not message:
                     logger.warning(
@@ -493,7 +492,22 @@ class MessageService:
                             "message_id": str(message_id),
                         },
                     )
+
                     raise NotFoundException("Message not found")
+
+                is_participant = await uow.chat_participants.is_participant(
+                    current_user_id,
+                    message.chat_id
+                )
+
+                if not is_participant:
+                    logger.warning(
+                        "User not participant in chat, not possible to forward message, chat id: %s, current user id: %s",
+                        message.chat_id,
+                        current_user_id
+                    )
+
+                    raise AccessDeniedException("User not participant in chat, not possible to forward message")
 
                 existing_chats = await uow.chats.chats_exists_by_multiple_ids(
                     chat_ids=unique_chat_ids,
@@ -508,6 +522,7 @@ class MessageService:
                             "message_id": str(message_id),
                         },
                     )
+
                     raise NotFoundException("Some chats does not exists")
 
                 source_attachments = getattr(message, "attachments", None) or []
@@ -547,9 +562,19 @@ class MessageService:
                         "No target chats to forward message (same chat)",
                         extra={"message_id": str(message_id)},
                     )
+
                     return {"detail": "Message successfully forwarded to chats"}
 
                 uow.session.add_all(new_messages)
+                await uow.session.flush()
+
+                for new_msg in new_messages:
+                    await uow.session.refresh(
+                        new_msg,
+                        attribute_names=["sender", "attachments", "reply_to_message"],
+                    )
+
+                    messages_to_publish.append(MessageResponse.model_validate(new_msg))
 
                 chats_to_invalidate = [
                     chat for chat in existing_chats if chat.id in target_chat_ids
@@ -566,13 +591,26 @@ class MessageService:
             )
             raise DatabaseException("Database error, message not forwarded") from e
 
+        for msg_response in messages_to_publish:
+            await self.chat_pub.publish_message_created(message=msg_response)
+
+            logger.info(
+                "Message published to redis",
+                extra={
+                    "chat_id": str(msg_response.chat_id),
+                    "message_id": str(msg_response.id),
+                },
+            )
+
         for chat in chats_to_invalidate:
             for participant in getattr(chat, "chat_participants", None) or []:
                 cache_key = self._get_messages_by_chat_cache_key(
                     chat_id=chat.id,
                     user_id=participant.user_id,
                 )
+
                 await self.redis.delete(cache_key)
+
                 logger.info(
                     "Messages in chat removed from redis cache, chat id: %s, user id: %s",
                     chat.id,
