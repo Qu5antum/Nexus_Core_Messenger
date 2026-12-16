@@ -12,6 +12,7 @@ export type Message = MessageApiResponse
 export type ChatInfo = {
     id: string
     title?: string | null
+    description?: string | null
     is_group?: boolean
     owner_id?: string | null
 }

@@ -65,6 +65,31 @@
     margin: 18px 30px 0;
 }
 
+.chat-details-description {
+    margin: 24px 30px 0;
+    padding: 16px 18px;
+    border: 1px solid #e4ebf5;
+    border-radius: 14px;
+    background: #f8faff;
+}
+
+.chat-details-description p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-main);
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+
+.chat-details-description .chat-details-section-label {
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: .76rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+
 .chat-details-state {
     display: grid;
     min-height: 100%;
@@ -219,6 +244,10 @@
 
     .chat-details-page .profile-error {
         margin: 14px 18px 0;
+    }
+
+    .chat-details-description {
+        margin: 18px 18px 0;
     }
 
     .private-chat-profile {

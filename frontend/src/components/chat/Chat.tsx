@@ -9,6 +9,7 @@ import { forwardMessage } from '../../api/messages'
 import {
     formatLastSeen,
     getParticipantUserId,
+    normalizeParticipantId,
 } from './chat.utils'
 import { useChatAttachments } from './useChatAttachments'
 import { useChatData } from './useChatData'
@@ -150,7 +151,8 @@ export default function Chat() {
     const privateParticipant = !isGroupChat
         ? chatData.participants.find(
               participant =>
-                  getParticipantUserId(participant) !== currentUserId
+                  normalizeParticipantId(getParticipantUserId(participant)) !==
+                  normalizeParticipantId(currentUserId)
           )
         : null
     const privateUser = privateParticipant?.user
@@ -162,7 +164,7 @@ export default function Chat() {
         privateUser?.phone_number ||
         'Пользователь'
     const privateUserOnline = privateUserId
-        ? chatData.onlineUsers.has(privateUserId) ||
+        ? chatData.onlineUsers.has(normalizeParticipantId(privateUserId)) ||
           privateUser?.is_online === true
         : false
     const privateUserLastSeen = privateUser?.last_seen_at || null
@@ -214,6 +216,7 @@ export default function Chat() {
                 isGroupChat={isGroupChat}
                 privateUserId={privateUserId}
                 privateUserOnline={privateUserOnline}
+                onlineUsers={chatData.onlineUsers}
                 privateUserLastSeen={privateUserLastSeen}
                 participantCount={chatData.participants.length}
                 searchText={messageActions.searchText}

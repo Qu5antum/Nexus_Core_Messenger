@@ -90,7 +90,7 @@ export function useChatData({
     const applyParticipants = useCallback(
         (loadedParticipants: Participant[]) => {
             setParticipants(loadedParticipants)
-            setOnlineUsers(previousOnline => {
+            setOnlineUsers(() => {
                 const nextOnline = new Set<string>()
                 for (const participant of loadedParticipants) {
                     const userId = normalizeParticipantId(
@@ -99,10 +99,7 @@ export function useChatData({
                     if (!userId) {
                         continue
                     }
-                    if (
-                        participant.user?.is_online === true ||
-                        previousOnline.has(userId)
-                    ) {
+                    if (participant.user?.is_online === true) {
                         nextOnline.add(userId)
                     }
                 }
@@ -124,6 +121,7 @@ export function useChatData({
         setMessages([])
         setHasMoreMessages(true)
         setIsLoadingMore(false)
+        setOnlineUsers(new Set())
 
         let cancelled = false
         const loadData = async () => {

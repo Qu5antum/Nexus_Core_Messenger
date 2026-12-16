@@ -284,6 +284,13 @@ export default function ChatDetails() {
 
                 {error && <div className="profile-error" role="alert">{error}</div>}
 
+                {isGroupChat && (
+                    <section className="chat-details-description" aria-label="Описание чата">
+                        <p className="chat-details-section-label">Описание</p>
+                        <p>{chat.description?.trim() || 'Описание не добавлено'}</p>
+                    </section>
+                )}
+
                 {isGroupChat ? (
                     <ChatSidebar
                         chatId={chatId}

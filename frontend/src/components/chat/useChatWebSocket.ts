@@ -138,6 +138,35 @@ export function useChatWebSocket({
 
         ws.onopen = () => {
             console.log('WebSocket connected')
+
+            const activeChatId = chatIdRef.current
+            if (!activeChatId) {
+                return
+            }
+
+            void getParticipants(activeChatId)
+                .then(participants => {
+                    if (normalizeId(chatIdRef.current) !== normalizeId(activeChatId)) {
+                        return
+                    }
+
+                    setParticipants(participants)
+                    setOnlineUsers(
+                        new Set(
+                            participants
+                                .filter(participant => participant.user?.is_online)
+                                .map(participant =>
+                                    normalizeId(
+                                        participant.user?.id ?? participant.user_id
+                                    )
+                                )
+                                .filter(Boolean)
+                        )
+                    )
+                })
+                .catch(cause => {
+                    console.error('Failed to refresh presence after WebSocket connection:', cause)
+                })
         }
 
         ws.onmessage = event => {
