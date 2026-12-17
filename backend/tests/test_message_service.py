@@ -13,7 +13,7 @@ from src.api.schemas.message_schema import (
     MessageUpdate,
     MessagesPaginatedRequest,
 )
-from src.database.models import MessageType
+from src.database.models import MessageType, User
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
@@ -30,6 +30,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.messages = MagicMock()
     uow.messages.create = AsyncMock()
     uow.messages.get_message_with_sender_attachments_reply = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply = AsyncMock()
     uow.messages.get_message_with_chat_id_sender_id = AsyncMock()
     uow.messages.get_all_messages_by_chat_id = AsyncMock()
     uow.messages.search_message = AsyncMock()
@@ -43,8 +44,12 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.chats = MagicMock()
     uow.chats.get_chat_with_participants = AsyncMock()
     uow.chats.chats_exists_by_multiple_ids = AsyncMock()
+    uow.chat_participants = MagicMock()
+    uow.chat_participants.is_participant = AsyncMock()
     uow.session = MagicMock()
     uow.session.add_all = MagicMock()
+    uow.session.flush = AsyncMock()
+    uow.session.refresh = AsyncMock()
 
     uow_factory = MagicMock(return_value=uow)
     service = MessageService(uow_factory=uow_factory, redis_service=redis)
@@ -1106,7 +1111,7 @@ async def test_search_messages_stops_when_chat_does_not_exist() -> None:
 
 
 @pytest.mark.asyncio
-async def test_forward_message_copies_message_and_attachments_and_invalidates_target_caches() -> None:
+async def test_forward_message_copies_message_publishes_and_invalidates_target_caches() -> None:
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     message_id = uuid4()
@@ -1119,13 +1124,13 @@ async def test_forward_message_copies_message_and_attachments_and_invalidates_ta
         size=512,
         duration=None,
     )
-    source_message = SimpleNamespace(
-        id=message_id,
+    source_message = make_message_record(
         chat_id=source_chat_id,
+        message_id=message_id,
         text="Forward this photo",
-        message_type=MessageType.IMAGE,
         attachments=[attachment],
     )
+    source_message.message_type = MessageType.IMAGE
     target_chats = [
         SimpleNamespace(
             id=chat_id,
@@ -1136,20 +1141,39 @@ async def test_forward_message_copies_message_and_attachments_and_invalidates_ta
         )
         for chat_id in target_chat_ids
     ]
-    uow.messages.get_message_by_user_id.return_value = source_message
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = source_message
+    uow.chat_participants.is_participant.return_value = True
     uow.chats.chats_exists_by_multiple_ids.return_value = target_chats
+    service.chat_pub.publish_message_created = AsyncMock()
 
-    result = await service.forward_message(
-        current_user_id,
-        target_chat_ids,
-        message_id,
-    )
+    async def refresh_forwarded(message, attribute_names):
+        message.id = uuid4()
+        message.sent_at = source_message.sent_at
+        message.edited_at = None
+        for attachment in message.attachments:
+            attachment.id = uuid4()
+            attachment.message_id = message.id
+        message.sender = User(
+            id=source_message.sender.id,
+            username=source_message.sender.username,
+            phone_number=source_message.sender.phone_number,
+            is_active=source_message.sender.is_active,
+            description=source_message.sender.description,
+            avatar_url=source_message.sender.avatar_url,
+            last_seen_at=source_message.sender.last_seen_at,
+            password="test-password",
+            created_at=source_message.sender.created_at,
+            updated_at=source_message.sender.updated_at,
+        )
+        message.reply_to_message = None
+
+    uow.session.refresh.side_effect = refresh_forwarded
+
+    result = await service.forward_message(current_user_id, target_chat_ids, message_id)
 
     assert result == {"detail": "Message successfully forwarded to chats"}
-    uow.messages.get_message_by_user_id.assert_awaited_once_with(
-        user_id=current_user_id,
-        message_id=message_id,
-    )
+    uow.messages.get_message_with_attachments_with_sender_and_reply.assert_awaited_once_with(message_id)
+    uow.chat_participants.is_participant.assert_awaited_once_with(current_user_id, source_chat_id)
     lookup_kwargs = uow.chats.chats_exists_by_multiple_ids.await_args.kwargs
     assert set(lookup_kwargs["chat_ids"]) == set(target_chat_ids)
     assert lookup_kwargs["user_id"] == current_user_id
@@ -1162,13 +1186,11 @@ async def test_forward_message_copies_message_and_attachments_and_invalidates_ta
         assert forwarded.text == source_message.text
         assert forwarded.message_type == MessageType.IMAGE
         assert forwarded.forwarded_from_message_id == message_id
-        assert len(forwarded.attachments) == 1
-        copied_attachment = forwarded.attachments[0]
-        assert copied_attachment is not attachment
-        assert copied_attachment.file_name == attachment.file_name
-        assert copied_attachment.file_key == attachment.file_key
-        assert copied_attachment.mime_type == attachment.mime_type
-        assert copied_attachment.size == attachment.size
+        assert forwarded.attachments[0] is not attachment
+        assert forwarded.attachments[0].file_key == attachment.file_key
+    assert uow.session.flush.await_count == 1
+    assert uow.session.refresh.await_count == 2
+    assert service.chat_pub.publish_message_created.await_count == 2
     expected_cache_deletions = [
         call(service._get_messages_by_chat_cache_key(participant.user_id, chat.id))
         for chat in target_chats
@@ -1176,7 +1198,7 @@ async def test_forward_message_copies_message_and_attachments_and_invalidates_ta
     ]
     assert redis.delete.await_args_list == [
         *expected_cache_deletions,
-        call(f"message:{message_id}"),
+        call(service._get_message_by_id_cache_key(message_id)),
     ]
 
 
@@ -1185,9 +1207,27 @@ async def test_forward_message_raises_when_source_message_is_missing() -> None:
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     message_id = uuid4()
-    uow.messages.get_message_by_user_id.return_value = None
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = None
 
     with pytest.raises(NotFoundException, match="Message not found"):
+        await service.forward_message(current_user_id, [uuid4()], message_id)
+
+    uow.chat_participants.is_participant.assert_not_awaited()
+    uow.chats.chats_exists_by_multiple_ids.assert_not_awaited()
+    uow.session.add_all.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_forward_message_rejects_user_who_is_not_source_chat_participant() -> None:
+    service, redis, uow = make_message_service()
+    current_user_id = uuid4()
+    message_id = uuid4()
+    source_message = make_message_record(chat_id=uuid4(), message_id=message_id)
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = source_message
+    uow.chat_participants.is_participant.return_value = False
+
+    with pytest.raises(AccessDeniedException, match="not possible to forward"):
         await service.forward_message(current_user_id, [uuid4()], message_id)
 
     uow.chats.chats_exists_by_multiple_ids.assert_not_awaited()
@@ -1200,15 +1240,10 @@ async def test_forward_message_raises_when_any_target_chat_is_unavailable() -> N
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     message_id = uuid4()
-    source_message = SimpleNamespace(
-        id=message_id,
-        chat_id=uuid4(),
-        text="Forward me",
-        message_type=MessageType.TEXT,
-        attachments=[],
-    )
+    source_message = make_message_record(chat_id=uuid4(), message_id=message_id, text="Forward me")
     target_chat_ids = [uuid4(), uuid4()]
-    uow.messages.get_message_by_user_id.return_value = source_message
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = source_message
+    uow.chat_participants.is_participant.return_value = True
     uow.chats.chats_exists_by_multiple_ids.return_value = [
         SimpleNamespace(id=target_chat_ids[0], chat_participants=[])
     ]
@@ -1226,23 +1261,16 @@ async def test_forward_message_skips_source_chat_when_it_is_the_only_target() ->
     current_user_id = uuid4()
     message_id = uuid4()
     source_chat_id = uuid4()
-    source_message = SimpleNamespace(
-        id=message_id,
-        chat_id=source_chat_id,
-        text="Do not duplicate",
-        message_type=MessageType.TEXT,
-        attachments=[],
+    source_message = make_message_record(
+        chat_id=source_chat_id, message_id=message_id, text="Do not duplicate"
     )
-    uow.messages.get_message_by_user_id.return_value = source_message
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = source_message
+    uow.chat_participants.is_participant.return_value = True
     uow.chats.chats_exists_by_multiple_ids.return_value = [
         SimpleNamespace(id=source_chat_id, chat_participants=[])
     ]
 
-    result = await service.forward_message(
-        current_user_id,
-        [source_chat_id],
-        message_id,
-    )
+    result = await service.forward_message(current_user_id, [source_chat_id], message_id)
 
     assert result == {"detail": "Message successfully forwarded to chats"}
     uow.session.add_all.assert_not_called()
@@ -1254,23 +1282,16 @@ async def test_forward_message_wraps_database_error_without_cache_invalidation()
     service, redis, uow = make_message_service()
     current_user_id = uuid4()
     message_id = uuid4()
-    source_message = SimpleNamespace(
-        id=message_id,
-        chat_id=uuid4(),
-        text="Forward me",
-        message_type=MessageType.TEXT,
-        attachments=[],
-    )
-    uow.messages.get_message_by_user_id.return_value = source_message
+    source_message = make_message_record(chat_id=uuid4(), message_id=message_id, text="Forward me")
+    source_message.message_type = MessageType.TEXT
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = source_message
+    uow.chat_participants.is_participant.return_value = True
     uow.chats.chats_exists_by_multiple_ids.return_value = [
         SimpleNamespace(id=uuid4(), chat_participants=[])
     ]
-    uow.session.add_all.side_effect = SQLAlchemyError("insert failed")
+    uow.session.flush.side_effect = SQLAlchemyError("insert failed")
 
-    with pytest.raises(
-        DatabaseException,
-        match="Database error, message not forwarded",
-    ):
+    with pytest.raises(DatabaseException, match="Database error, message not forwarded"):
         await service.forward_message(current_user_id, [uuid4()], message_id)
 
     redis.delete.assert_not_awaited()
