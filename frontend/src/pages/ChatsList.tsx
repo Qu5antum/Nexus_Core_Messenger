@@ -643,7 +643,13 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                                         </div>
                                         <div className="chat-last-message">
                                             <span>{chat.last_message || (chat.is_group ? 'Групповой чат' : 'Личная переписка')}</span>
-                                            {chat.unread_count > 0 && <span className="chat-unread-badge">{chat.unread_count > 99 ? '99+' : chat.unread_count}</span>}
+                                            {chat.unread_count > 0 && (
+                                                <span
+                                                    className="chat-unread-badge"
+                                                >
+                                                    {chat.unread_count > 99 ? '99+' : chat.unread_count}
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 </Link>
