@@ -4,6 +4,7 @@ import ChatComposer from './ChatComposer'
 import ChatHeader from './ChatHeader'
 import ChatMessages from './ChatMessages'
 import ForwardModal from './ForwardModal'
+import TypingIndicator from './TypingIndicator'
 import type { Message } from './chat.types'
 import { forwardMessage } from '../../api/messages'
 import {
@@ -134,9 +135,14 @@ export default function Chat() {
         setError: chatData.setError,
     })
 
-    useChatWebSocket({
+    const {
+        typingUsers,
+        sendTypingStart,
+        sendTypingStop,
+    } = useChatWebSocket({
         chatId,
         currentUserId,
+        participants: chatData.participants,
         setMessages: chatData.setMessages,
         setSearchResults: messageActions.setSearchResults,
 				setOnlineUsers: chatData.setOnlineUsers,
@@ -235,6 +241,10 @@ export default function Chat() {
             <div className="chat-grid">
                 <section className="chat-window">
                     {renderChatMessages('list')}
+                    <TypingIndicator
+                        typingUsers={Object.values(typingUsers)}
+                        isGroup={isGroupChat}
+                    />
                     <ChatComposer
                         text={messageActions.text}
                         selectedFile={attachments.selectedFile}
@@ -247,6 +257,8 @@ export default function Chat() {
                         videoInputRef={attachments.videoInputRef}
                         fileInputRef={attachments.fileInputRef}
                         onTextChange={messageActions.setText}
+                        onTypingStart={() => sendTypingStart()}
+                        onTypingStop={() => sendTypingStop()}
                         onKeyDown={messageActions.handleKeyDown}
                         onSend={() =>
                             void messageActions.handleSend()

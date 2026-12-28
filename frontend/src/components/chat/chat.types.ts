@@ -20,6 +20,8 @@ export type ChatInfo = {
 export type ParticipantUser = {
     id: string
     username?: string | null
+    full_name?: string | null
+    email?: string | null
     phone_number?: string | null
     avatar?: string | null
     last_seen_at?: string | null
@@ -36,6 +38,17 @@ export type Participant = {
     user?: ParticipantUser | null
 }
 
+export type TypingUser = {
+    userId: string
+    name: string
+    expiresAt: number
+}
+
+export type TypingEventData = {
+    user_id?: string | null
+    ttl_seconds?: number
+}
+
 export type WebSocketPayload = {
     type?: string
     user_id?: string
@@ -44,7 +57,7 @@ export type WebSocketPayload = {
     last_seen_at?: string | null
     last_read_at?: string | null
     message?: string
-    data?: Message
+    data?: (Message & TypingEventData)
 }
 
 export type ChatInputRefs = {

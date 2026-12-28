@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildWsUrl } from '../../api/client'
 import { getParticipants, markChatAsRead } from '../../api/chats'
 import type {
     Message,
     Participant,
+    TypingUser,
     WebSocketPayload,
 } from './chat.types'
 import {
@@ -16,13 +17,14 @@ type UseChatWebSocketOptions = {
     chatId: string
     currentUserId: string
     token?: string | null
+    participants: Participant[] 
     setMessages: React.Dispatch<React.SetStateAction<Message[]>>
     setSearchResults?: React.Dispatch<React.SetStateAction<Message[]>>
-		setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
-		setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
-		scrollToBottom: (smooth?: boolean) => void
-		onParticipantRemoved: (message?: string) => void
-		onChatUpdated?: () => void | Promise<void>
+    setOnlineUsers: React.Dispatch<React.SetStateAction<Set<string>>>
+    setParticipants: React.Dispatch<React.SetStateAction<Participant[]>>
+    scrollToBottom: (smooth?: boolean) => void
+    onParticipantRemoved: (message?: string) => void
+    onChatUpdated?: () => void | Promise<void>
 }
 
 const normalizeId = (value: unknown): string =>
@@ -32,6 +34,7 @@ export function useChatWebSocket({
     chatId,
     currentUserId,
     token,
+    participants,
     setMessages,
     setSearchResults,
 		setOnlineUsers,
@@ -44,6 +47,9 @@ export function useChatWebSocket({
     const chatIdRef = useRef(chatId)
     const scrollToBottomRef = useRef(scrollToBottom)
     const readTimerRef = useRef<number | null>(null)
+    const participantsRef = useRef(participants)
+    const [typingUsers, setTypingUsers] = useState<Record<string, TypingUser>>({})
+    const typingTimersRef = useRef<Record<string, number>>({})
 
     useEffect(() => {
         chatIdRef.current = chatId
@@ -52,6 +58,75 @@ export function useChatWebSocket({
     useEffect(() => {
         scrollToBottomRef.current = scrollToBottom
     }, [scrollToBottom])
+
+    useEffect(() => {
+        participantsRef.current = participants
+    }, [participants])
+
+    const clearTypingUser = useCallback((userId: string) => {
+        const normalized = normalizeId(userId)
+        if (!normalized) {
+            return
+        }
+
+        const timerId = typingTimersRef.current[normalized]
+        if (timerId !== undefined) {
+            window.clearTimeout(timerId)
+            delete typingTimersRef.current[normalized]
+        }
+
+        setTypingUsers(previous => {
+            if (!(normalized in previous)) {
+                return previous
+            }
+            const next = { ...previous }
+            delete next[normalized]
+            return next
+        })
+    }, [])
+
+    const clearAllTypingUsers = useCallback(() => {
+        Object.values(typingTimersRef.current).forEach(timerId => {
+            window.clearTimeout(timerId)
+        })
+        typingTimersRef.current = {}
+        setTypingUsers({})
+    }, [])
+
+    useEffect(() => {
+        const timerId = window.setTimeout(clearAllTypingUsers, 0)
+        return () => window.clearTimeout(timerId)
+    }, [chatId, clearAllTypingUsers])
+
+    const sendWsEvent = useCallback((event: Record<string, unknown>) => {
+        const ws = wsRef.current
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            return
+        }
+        ws.send(JSON.stringify(event))
+    }, [])
+
+    const sendTypingStart = useCallback(
+        (targetChatId?: string) => {
+            const activeChatId = targetChatId ?? chatIdRef.current
+            if (!activeChatId) {
+                return
+            }
+            sendWsEvent({ type: 'typing_start', chat_id: activeChatId })
+        },
+        [sendWsEvent]
+    )
+
+    const sendTypingStop = useCallback(
+        (targetChatId?: string) => {
+            const activeChatId = targetChatId ?? chatIdRef.current
+            if (!activeChatId) {
+                return
+            }
+            sendWsEvent({ type: 'typing_stop', chat_id: activeChatId })
+        },
+        [sendWsEvent]
+    )
 
     useEffect(() => {
         const activeToken = token ?? localStorage.getItem('access_token')
@@ -181,6 +256,70 @@ export function useChatWebSocket({
                 }
 
 				const payload = parsed as WebSocketPayload
+
+                if (
+                    (payload.type === 'typing_start' ||
+                        payload.type === 'typing_stop') &&
+                    normalizeId(payload.chat_id) === normalizeId(chatIdRef.current)
+                ) {
+                    const rawUserId =
+                        payload.data?.user_id ?? payload.user_id ?? null
+                    const typingUserId = normalizeId(rawUserId)
+                    if (
+                        !typingUserId ||
+                        typingUserId === normalizeId(currentUserId)
+                    ) {
+                        return
+                    }
+
+                    if (payload.type === 'typing_stop') {
+                        clearTypingUser(typingUserId)
+                        return
+                    }
+
+                    const ttlSeconds = Number(payload.data?.ttl_seconds ?? 4)
+                    const ttlMs =
+                        (Number.isFinite(ttlSeconds) && ttlSeconds > 0
+                            ? ttlSeconds
+                            : 4) *
+                            1000 +
+                        500
+                    const participant = participantsRef.current.find(
+                        item =>
+                            normalizeId(getParticipantUserId(item)) ===
+                            typingUserId
+                    )
+                    const displayName =
+                        participant?.alias?.trim() ||
+                        participant?.user?.username ||
+                        participant?.user?.full_name ||
+                        participant?.user?.email ||
+                        participant?.user?.phone_number ||
+                        'Пользователь'
+
+                    if (
+                        typingTimersRef.current[typingUserId] !== undefined
+                    ) {
+                        window.clearTimeout(
+                            typingTimersRef.current[typingUserId]
+                        )
+                    }
+
+                    typingTimersRef.current[typingUserId] =
+                        window.setTimeout(() => {
+                            clearTypingUser(typingUserId)
+                        }, ttlMs)
+
+                    setTypingUsers(previous => ({
+                        ...previous,
+                        [typingUserId]: {
+                            userId: typingUserId,
+                            name: displayName,
+                            expiresAt: Date.now() + ttlMs,
+                        },
+                    }))
+                    return
+                }
 
 				if (
 					payload.type === 'chat:update' &&
@@ -406,6 +545,7 @@ export function useChatWebSocket({
                 window.clearTimeout(readTimerRef.current)
                 readTimerRef.current = null
             }
+            clearAllTypingUsers()
             if (
                 ws.readyState === WebSocket.OPEN ||
                 ws.readyState === WebSocket.CONNECTING
@@ -424,7 +564,9 @@ export function useChatWebSocket({
 		setParticipants,
 		onParticipantRemoved,
 		onChatUpdated,
+        clearAllTypingUsers,
+        clearTypingUser,
 	])
 
-    return wsRef
+    return { wsRef, typingUsers, sendTypingStart, sendTypingStop }
 }

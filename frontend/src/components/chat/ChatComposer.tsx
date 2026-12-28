@@ -1,4 +1,5 @@
 import type { ChangeEvent, RefObject } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { Message } from './chat.types'
 import { formatFileSize, formatRecordingTime } from './chat.utils'
 
@@ -14,6 +15,8 @@ type ChatComposerProps = {
     videoInputRef: RefObject<HTMLInputElement | null>
     fileInputRef: RefObject<HTMLInputElement | null>
     onTextChange: (value: string) => void
+    onTypingStart: () => void
+    onTypingStop: () => void
     onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void
     onSend: () => void
     onFileChange: (event: ChangeEvent<HTMLInputElement>) => void
@@ -35,6 +38,8 @@ export default function ChatComposer({
     videoInputRef,
     fileInputRef,
     onTextChange,
+    onTypingStart,
+    onTypingStop,
     onKeyDown,
     onSend,
     onFileChange,
@@ -43,6 +48,73 @@ export default function ChatComposer({
     onStartRecording,
     onStopRecording,
 }: ChatComposerProps) {
+    const TYPING_THROTTLE_MS = 2000
+    const TYPING_IDLE_MS = 2500
+    const lastTypingSentRef = useRef(0)
+    const typingIdleTimerRef = useRef<number | null>(null)
+    const isTypingActiveRef = useRef(false)
+
+    const stopTypingNow = useCallback(() => {
+        if (typingIdleTimerRef.current !== null) {
+            window.clearTimeout(typingIdleTimerRef.current)
+            typingIdleTimerRef.current = null
+        }
+        if (isTypingActiveRef.current) {
+            isTypingActiveRef.current = false
+            onTypingStop()
+        }
+    }, [onTypingStop])
+
+    const handleTextChange = useCallback((value: string) => {
+        onTextChange(value)
+
+        if (!value.trim()) {
+            stopTypingNow()
+            return
+        }
+
+        const now = Date.now()
+        if (
+            !isTypingActiveRef.current ||
+            now - lastTypingSentRef.current >= TYPING_THROTTLE_MS
+        ) {
+            lastTypingSentRef.current = now
+            isTypingActiveRef.current = true
+            onTypingStart()
+        }
+
+        if (typingIdleTimerRef.current !== null) {
+            window.clearTimeout(typingIdleTimerRef.current)
+        }
+        typingIdleTimerRef.current = window.setTimeout(() => {
+            stopTypingNow()
+        }, TYPING_IDLE_MS)
+    }, [onTextChange, onTypingStart, stopTypingNow])
+
+    useEffect(() => {
+        return () => {
+            if (typingIdleTimerRef.current !== null) {
+                window.clearTimeout(typingIdleTimerRef.current)
+            }
+            if (isTypingActiveRef.current) {
+                isTypingActiveRef.current = false
+                onTypingStop()
+            }
+        }
+    }, [onTypingStop])
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === 'Enter' && !event.shiftKey) {
+            stopTypingNow()
+        }
+        onKeyDown(event)
+    }
+
+    const handleSend = () => {
+        stopTypingNow()
+        onSend()
+    }
+
     return (
         <>
             <input
@@ -159,13 +231,13 @@ export default function ChatComposer({
                     className="message-input"
                     placeholder="Напишите сообщение..."
                     value={text}
-                    onChange={event => onTextChange(event.target.value)}
-                    onKeyDown={onKeyDown}
+                    onChange={event => handleTextChange(event.target.value)}
+                    onKeyDown={handleKeyDown}
                 />
                 <button
                     type="button"
                     className="send-button"
-                    onClick={onSend}
+                    onClick={handleSend}
                     disabled={sending || (!text.trim() && !selectedFile)}
                 >
                     {sending ? '...' : 'Отправить'}
