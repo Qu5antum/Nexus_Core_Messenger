@@ -53,6 +53,10 @@ class MessageService:
     def _get_message_by_id_cache_key(message_id: UUID) -> str:
         return f"message:{message_id}"
 
+    @staticmethod 
+    def _get_typing_cache_key(chat_id: UUID, user_id: UUID) -> str:
+        return f"typing:{chat_id}:{user_id}"
+
     @staticmethod
     def _get_message_type(content_type: str | None) -> MessageType:
         if not content_type:
@@ -140,6 +144,11 @@ class MessageService:
                     "message_id": str(new_message.id)
                 }
             )
+
+            await self.redis.delete(self._get_typing_cache_key(chat_id, sender_id))
+            await self.chat_pub.publish_stop_typing(chat_id, sender_id)
+
+            logger.info("Event stop typing published, and typing cache key removed, user id: %s, chat id: %s", sender_id, chat_id)
 
             chat = await uow.chats.get_chat_with_participants(chat_id)
 
@@ -713,6 +722,11 @@ class MessageService:
                     "message_id": str(new_message.id)
                 }
             )
+
+            await self.redis.delete(self._get_typing_cache_key(chat_id, sender_id))
+            await self.chat_pub.publish_stop_typing(chat_id, sender_id)
+
+            logger.info("Event stop typing published, and typing cache key removed, user id: %s, chat id: %s", sender_id, chat_id)
 
             chat = await uow.chats.get_chat_with_participants(chat_id)
 

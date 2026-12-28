@@ -1,5 +1,4 @@
 import logging
-import os
 from typing import Optional, Any, Set
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
@@ -57,11 +56,11 @@ class RedisService:
             logger.error(f"Error fetching key {key}: {e}")
             return None
 
-    async def set(self, key: str, value: str, expire_seconds: Optional[int] = None) -> bool:
+    async def set(self, key: str, value: str, expire_seconds: Optional[int] = None, nx: bool = False,) -> bool:
         """Set a value with an optional TTL (Time To Live)."""
         self.initialize()
         try:
-            return await self._client.set(key, value, ex=expire_seconds)
+            return await self._client.set(key, value, ex=expire_seconds, nx=nx)
         except RedisError as e:
             logger.error(f"Error setting key {key}: {e}")
             return False
@@ -171,3 +170,18 @@ class RedisService:
         except RedisError as e:
             logger.error(f"Error get active users: {e}")
             raise
+
+    async def expire(self, key: str, ttl_seconds: int) -> bool:
+        if ttl_seconds <= 0:
+            raise ValueError("TTL seconds must be positive")
+
+        self.initialize()
+
+        try:
+            return bool(await self._client.expire(ttl_seconds))
+
+        except RedisError as e:
+            logger.error(f"Error setting expire on key: {key}, {e}") 
+
+            return False
+        
