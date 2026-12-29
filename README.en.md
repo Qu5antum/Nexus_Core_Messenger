@@ -68,6 +68,7 @@ Messenger Service is a full-stack web messenger for private and group conversati
   - videos;
   - audio;
   - ordinary files with download links.
+- Attachment filenames with non-ASCII characters use RFC 5987 `filename*` in `Content-Disposition`, with an ASCII fallback name.
 - Paginate message history by timestamp and message ID.
 - Search message text inside the selected chat.
 - Scroll to the latest message and load older history at the top of the list.
@@ -78,7 +79,9 @@ Messenger Service is a full-stack web messenger for private and group conversati
 - Login, registration, profile, and address-book pages.
 - Update messages, chat list, participants, chat metadata, and read status over WebSocket.
 - Online/offline events and last-seen formatting.
-- Base client handling for WebSocket connection lifecycle.
+- Redis TTL-backed typing indicators delivered through Pub/Sub.
+- Automatic WebSocket reconnection and re-marking of the active chat as read after reconnecting.
+- Case-insensitive UUID normalization for read status and persistence of updated `last_read_at`.
 - Responsive layout for desktop and mobile screen sizes.
 
 ## Tech Stack
@@ -380,7 +383,7 @@ ws://localhost:8000/api/ws?token=<access_token>
 Important inbound and outbound events:
 
 - `ping` / `pong`;
-- `typing`;
+- `typing_start` / `typing_stop`;
 - `message_created`;
 - `message_updated`;
 - `message_deleted`;
@@ -400,6 +403,7 @@ The Redis subscriber listens to channels named `chat:<chat_id>` and forwards eve
 Redis is used for:
 
 - chat Pub/Sub events;
+- TTL-backed typing state with refreshed lifetime;
 - TTL caching;
 - counters and auxiliary state;
 - request rate limiting.
