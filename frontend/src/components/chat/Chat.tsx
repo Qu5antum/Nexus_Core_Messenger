@@ -260,8 +260,8 @@ export default function Chat() {
                         videoInputRef={attachments.videoInputRef}
                         fileInputRef={attachments.fileInputRef}
                         onTextChange={messageActions.setText}
-                        onTypingStart={() => sendTypingStart()}
-                        onTypingStop={() => sendTypingStop()}
+                        onTypingStart={sendTypingStart}
+                        onTypingStop={sendTypingStop}
                         onKeyDown={messageActions.handleKeyDown}
                         onSend={() =>
                             void messageActions.handleSend()

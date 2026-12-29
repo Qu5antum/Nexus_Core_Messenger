@@ -53,6 +53,9 @@ export default function ChatComposer({
     const lastTypingSentRef = useRef(0)
     const typingIdleTimerRef = useRef<number | null>(null)
     const isTypingActiveRef = useRef(false)
+    const onTypingStopRef = useRef(onTypingStop)
+
+    onTypingStopRef.current = onTypingStop
 
     const stopTypingNow = useCallback(() => {
         if (typingIdleTimerRef.current !== null) {
@@ -98,10 +101,10 @@ export default function ChatComposer({
             }
             if (isTypingActiveRef.current) {
                 isTypingActiveRef.current = false
-                onTypingStop()
+                onTypingStopRef.current()
             }
         }
-    }, [onTypingStop])
+    }, [])
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'Enter' && !event.shiftKey) {
