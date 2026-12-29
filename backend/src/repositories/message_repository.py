@@ -82,6 +82,7 @@ class MessageRepository(BaseRepository):
     async def get_message_with_sender_attachments_reply(self, message_id: UUID) -> Optional[Message]:
         result = await self.session.execute(
             select(self.model)
+            .execution_options(populate_existing=True)
             .options(
                 selectinload(self.model.sender),
                 selectinload(self.model.attachments),
@@ -133,6 +134,7 @@ class MessageRepository(BaseRepository):
     async def get_message_with_attachments_with_sender_and_reply(self, message_id: UUID) -> Optional[Message]:
         result = await self.session.execute(
             select(self.model)
+            .execution_options(populate_existing=True)
             .options(
                 selectinload(self.model.attachments),
                 selectinload(self.model.sender),
@@ -140,6 +142,4 @@ class MessageRepository(BaseRepository):
             )
             .where(self.model.id == message_id)
         )
-
         return result.scalar_one_or_none()
-    

@@ -29,6 +29,7 @@ class ChatPublisher:
                 "subscribers": subscriber_count,
             },
         )
+
         return subscriber_count
 
     async def publish_message_created(self, message: MessageResponse) -> int:
@@ -138,6 +139,40 @@ class ChatPublisher:
                 "user_ids": [str(user_id) for user_id in (user_ids or [])],
 			}
 		)
+
+    async def publish_start_typing(
+        self,
+        chat_id: UUID,
+        user_id: UUID,
+        ttl_seconds: int = 4
+    ) -> int:
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "typing_start",
+                "chat_id": str(chat_id),
+                "data": {
+                    "user_id": str(user_id),
+                    "ttl_seconds": ttl_seconds
+                }
+            }
+        )
+
+    async def publish_stop_typing(
+        self,
+        chat_id: UUID,
+        user_id: UUID,
+    ) -> int:
+        return await self.publish_event(
+            chat_id,
+            {
+                "type": "typing_stop",
+                "chat_id": str(chat_id),
+                "data": {
+                    "user_id": str(user_id),
+                },
+            },
+        )
 
     async def publish_message(self, message: MessageResponse) -> int:
         """Backward-compatible alias; new code should call publish_message_created."""
