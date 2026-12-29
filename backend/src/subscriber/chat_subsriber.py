@@ -119,6 +119,8 @@ class ChatSubscriber:
 				"participant.remove",
 				"participant.leave",
 				"chat:update",
+                "typing_start",
+                "typing_stop",
             }:
                 await self.broadcast_chat_event(payload, redis_message.get("channel"))
 
@@ -138,6 +140,7 @@ class ChatSubscriber:
     async def broadcast_chat_event(self, payload: dict, channel: str | bytes | None = None) -> None:
         """Send a chat event to every participant in its chat."""
         chat_id_value = payload.get("chat_id")
+        event_type = payload.get("type")
 
         if not chat_id_value:
             # Older payloads may encode the chat id only in the channel name.
@@ -147,36 +150,38 @@ class ChatSubscriber:
                 chat_id_value = redis_channel.removeprefix("chat:")
 
         if not chat_id_value:
-            logger.warning("Chat event has no chat_id: %s", payload.get("type"))
+            logger.warning("Chat event has no chat_id: %s", event_type)
             return
 
         chat_id = UUID(str(chat_id_value))
         user_ids = []
 
-        if payload.get("type") in {"chat:update"} and payload.get("user_ids"):
+        if event_type == "chat:update" and payload.get("user_ids"):
             user_ids = [UUID(str(user_id)) for user_id in payload["user_ids"]]
-            await self.manager.send_to_users(user_ids, payload)
+            if user_ids:
+                await self.manager.send_to_users(user_ids, payload)
             recipient_count = len(user_ids)
 
             logger.info(
                 "Chat event delivered to explicit participants",
                 extra={
                     "chat_id": str(chat_id),
-                    "event_type": payload.get("type"),
+                    "event_type": event_type,
                     "recipient_count": recipient_count,
                 },
             )
-
             return
 
         # a temporary solution to warn the user about the deletion of a chat (Will change)
-        if payload.get("type") in {"participant.remove", "participant.leave"} and payload.get("user_id"):
+        elif event_type in {"participant.remove", "participant.leave"} and payload.get("user_id"):
             target_user_id = UUID(str(payload["user_id"]))
+            user_ids = []
 
             try:
                 participants = await self.participant_repo.get_participants(chat_id)
                 user_ids = [participant.user_id for participant in participants]
-                await self.manager.send_to_users(user_ids, payload)
+                if user_ids:
+                    await self.manager.send_to_users(user_ids, payload)
 
             except Exception:
                 logger.exception(
@@ -184,34 +189,49 @@ class ChatSubscriber:
                     extra={"chat_id": str(chat_id), "user_id": str(target_user_id)},
                 )
 
-            if payload.get("type") == "participant.remove":
+            if event_type == "participant.remove":
                 target_payload = {
                     "type": "participant.removed",
                     "chat_id": str(chat_id),
                     "user_id": str(target_user_id),
                     "message": "Вы были удалены из группы",
                 }
-
             else:
                 target_payload = payload
 
             await self.manager.send_to_user(target_user_id, target_payload)
-
             recipient_count = len(user_ids) + 1
 
         else:
             participants = await self.participant_repo.get_participants(chat_id)
             user_ids = [participant.user_id for participant in participants]
-            await self.manager.send_to_users(user_ids, payload)
+
+            if event_type in {"typing_start", "typing_stop"}:
+                raw_typing_user_id = (payload.get("data") or {}).get("user_id")
+                if raw_typing_user_id:
+                    try:
+                        typing_user_id = UUID(str(raw_typing_user_id))
+                        user_ids = [uid for uid in user_ids if uid != typing_user_id]
+                    except ValueError:
+                        logger.warning(
+                            "Invalid typing user_id in payload: %s",
+                            raw_typing_user_id,
+                        )
+
+            if user_ids:
+                await self.manager.send_to_users(user_ids, payload)
             recipient_count = len(user_ids)
 
-        logger.info(
-            "Chat event delivered to participants",
-            extra={
-                "chat_id": str(chat_id),
-                "event_type": payload.get("type"),
-                "recipient_count": recipient_count,
-                "message_id": payload.get("message_id")
-                or (payload.get("data") or {}).get("id"),
-            },
-        )
+        log_extra = {
+            "chat_id": str(chat_id),
+            "event_type": event_type,
+            "recipient_count": recipient_count,
+        }
+        
+        if event_type not in {"typing_start", "typing_stop"}:
+            log_extra["message_id"] = (
+                payload.get("message_id") or (payload.get("data") or {}).get("id")
+            )
+
+        logger.info("Chat event delivered to participants", extra=log_extra)
+    

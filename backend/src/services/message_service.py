@@ -53,6 +53,10 @@ class MessageService:
     def _get_message_by_id_cache_key(message_id: UUID) -> str:
         return f"message:{message_id}"
 
+    @staticmethod 
+    def _get_typing_cache_key(chat_id: UUID, user_id: UUID) -> str:
+        return f"typing:{chat_id}:{user_id}"
+
     @staticmethod
     def _get_message_type(content_type: str | None) -> MessageType:
         if not content_type:
@@ -87,25 +91,25 @@ class MessageService:
         if file:
             message_type = self._get_message_type(file.content_type)
 
+        participant_user_ids: list[UUID] = []
+
         try:
             async with self.uow_factory() as uow:
                 new_message = await uow.messages.create(
                     text=message_create.text if message_create else None,
                     sender_id=sender_id,
                     chat_id=chat_id,
-                    message_type=message_type
+                    message_type=message_type,
                 )
 
                 if file:
                     attachment_id = uuid.uuid4()
 
-                    file_key, size = (
-                        await self.file_service.save_message_file(
-                            chat_id=chat_id,
-                            attachment_id=attachment_id,
-                            file=file,
-                            message_type=message_type.value
-                        )
+                    file_key, size = await self.file_service.save_message_file(
+                        chat_id=chat_id,
+                        attachment_id=attachment_id,
+                        file=file,
+                        message_type=message_type.value,
                     )
 
                     await uow.message_attachments.create(
@@ -117,6 +121,8 @@ class MessageService:
                         size=size,
                     )
 
+                await uow.session.flush()
+
                 message = await uow.messages.get_message_with_sender_attachments_reply(new_message.id)
 
                 if not message:
@@ -127,21 +133,25 @@ class MessageService:
                             "chat_id": str(chat_id),
                         },
                     )
-
                     raise NotFoundException("Created message not found")
 
-            message_response = MessageResponse.model_validate(message)
-            await self.chat_pub.publish_message_created(message=message_response)
+                logger.debug(
+                    "Loaded message before validate",
+                    extra={
+                        "message_id": str(message.id),
+                        "sender_id": str(message.sender_id),
+                        "sender_loaded": message.sender is not None,
+                    },
+                )
 
-            logger.info(
-                "Message published to redis",
-                extra={
-                    "chat_id": str(chat_id),
-                    "message_id": str(new_message.id)
-                }
-            )
+                message_response = MessageResponse.model_validate(message)
 
-            chat = await uow.chats.get_chat_with_participants(chat_id)
+                chat = await uow.chats.get_chat_with_participants(chat_id)
+                
+                if chat:
+                    participant_user_ids = [
+                        participant.user_id for participant in chat.chat_participants
+                    ]
 
         except (SQLAlchemyError, IntegrityError) as e:
             logger.error(
@@ -149,8 +159,8 @@ class MessageService:
                 exc_info=True,
                 extra={
                     "chat_id": str(chat_id),
-                    "sender_id": str(sender_id)
-                }
+                    "sender_id": str(sender_id),
+                },
             )
 
             if file_key:
@@ -158,23 +168,33 @@ class MessageService:
 
             raise DatabaseException("Message not added") from e
 
-        if chat:
-            for participant in chat.chat_participants:
-                await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
-
-                logger.info(
-                    "Messages in chat removed from redis cache, chat id: %s, user id: %s",
-                    chat_id,
-                    participant.user_id,
-                )
+        await self.chat_pub.publish_message_created(message=message_response)
 
         logger.info(
-            "Message added to database, Message successful response",
+            "Message published to redis",
             extra={
                 "chat_id": str(chat_id),
-                "sender_id": str(sender_id)
-            }
+                "message_id": str(message_response.id),
+            },
         )
+
+        await self.redis.delete(self._get_typing_cache_key(chat_id, sender_id))
+        await self.chat_pub.publish_stop_typing(chat_id, sender_id)
+
+        logger.info(
+            "Event stop typing published, and typing cache key removed, user id: %s, chat id: %s",
+            sender_id,
+            chat_id,
+        )
+
+        for user_id in participant_user_ids:
+            await self.redis.delete(self._get_messages_by_chat_cache_key(user_id, chat_id))
+
+            logger.info(
+                "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                chat_id,
+                user_id,
+            )
 
         return message_response
 
@@ -713,6 +733,11 @@ class MessageService:
                     "message_id": str(new_message.id)
                 }
             )
+
+            await self.redis.delete(self._get_typing_cache_key(chat_id, sender_id))
+            await self.chat_pub.publish_stop_typing(chat_id, sender_id)
+
+            logger.info("Event stop typing published, and typing cache key removed, user id: %s, chat id: %s", sender_id, chat_id)
 
             chat = await uow.chats.get_chat_with_participants(chat_id)
 

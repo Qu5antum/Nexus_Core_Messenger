@@ -119,6 +119,7 @@ async def test_send_message_creates_text_message_publishes_and_invalidates_chat_
     uow.messages.get_message_with_sender_attachments_reply.return_value = message
     uow.chats.get_chat_with_participants.return_value = chat
     service.chat_pub.publish_message_created = AsyncMock()
+    service.chat_pub.publish_stop_typing = AsyncMock()
 
     result = await service.send_message(
         chat_id,
@@ -140,10 +141,21 @@ async def test_send_message_creates_text_message_publishes_and_invalidates_chat_
     service.chat_pub.publish_message_created.assert_awaited_once_with(
         message=result
     )
-    assert redis.delete.await_args_list == [
-        call(service._get_messages_by_chat_cache_key(user_id, chat_id))
-        for user_id in participant_user_ids
+    service.chat_pub.publish_stop_typing.assert_awaited_once_with(
+        chat_id,
+        sender_id,
+    )
+
+    expected_delete_calls = [
+        call(service._get_typing_cache_key(chat_id, sender_id)),
+        *[
+            call(service._get_messages_by_chat_cache_key(user_id, chat_id))
+            for user_id in participant_user_ids
+        ],
     ]
+    assert len(redis.delete.await_args_list) == len(expected_delete_calls)
+    for expected_call in expected_delete_calls:
+        assert expected_call in redis.delete.await_args_list
 
 
 @pytest.mark.asyncio
@@ -155,7 +167,6 @@ async def test_send_message_saves_image_attachment_and_returns_message() -> None
     upload = SimpleNamespace(filename="image.png", content_type="image/png")
     file_key = "chat-files/image.png"
     attachment_size = 128
-    attachment_id = uuid4()
     new_message = SimpleNamespace(id=message_id)
     message = make_message_record(
         chat_id=chat_id,
@@ -171,6 +182,7 @@ async def test_send_message_saves_image_attachment_and_returns_message() -> None
         return_value=(file_key, attachment_size)
     )
     service.chat_pub.publish_message_created = AsyncMock()
+    service.chat_pub.publish_stop_typing = AsyncMock()
 
     result = await service.send_message(
         chat_id,
@@ -202,7 +214,16 @@ async def test_send_message_saves_image_attachment_and_returns_message() -> None
         "mime_type": "image/png",
         "size": attachment_size,
     }
-    assert redis.delete.await_count == 0
+    service.chat_pub.publish_message_created.assert_awaited_once_with(
+        message=result
+    )
+    service.chat_pub.publish_stop_typing.assert_awaited_once_with(
+        chat_id,
+        sender_id,
+    )
+    redis.delete.assert_awaited_once_with(
+        service._get_typing_cache_key(chat_id, sender_id)
+    )
 
 
 @pytest.mark.asyncio
@@ -325,6 +346,7 @@ async def test_reply_to_message_creates_linked_message_publishes_and_invalidates
         ]
     )
     service.chat_pub.publish_message_created = AsyncMock()
+    service.chat_pub.publish_stop_typing = AsyncMock()
 
     result = await service.reply_to_message(
         chat_id,
@@ -351,10 +373,21 @@ async def test_reply_to_message_creates_linked_message_publishes_and_invalidates
     service.chat_pub.publish_message_created.assert_awaited_once_with(
         message=result
     )
-    assert redis.delete.await_args_list == [
-        call(service._get_messages_by_chat_cache_key(user_id, chat_id))
-        for user_id in participant_user_ids
+    service.chat_pub.publish_stop_typing.assert_awaited_once_with(
+        chat_id,
+        sender_id,
+    )
+
+    expected_delete_calls = [
+        call(service._get_typing_cache_key(chat_id, sender_id)),
+        *[
+            call(service._get_messages_by_chat_cache_key(user_id, chat_id))
+            for user_id in participant_user_ids
+        ],
     ]
+    assert len(redis.delete.await_args_list) == len(expected_delete_calls)
+    for expected_call in expected_delete_calls:
+        assert expected_call in redis.delete.await_args_list
 
 
 @pytest.mark.asyncio
@@ -388,6 +421,7 @@ async def test_reply_to_message_saves_attachment_and_keeps_reply_reference() -> 
         return_value=(file_key, 512)
     )
     service.chat_pub.publish_message_created = AsyncMock()
+    service.chat_pub.publish_stop_typing = AsyncMock()
 
     result = await service.reply_to_message(
         chat_id,
@@ -422,7 +456,13 @@ async def test_reply_to_message_saves_attachment_and_keeps_reply_reference() -> 
     service.chat_pub.publish_message_created.assert_awaited_once_with(
         message=result
     )
-    redis.delete.assert_not_awaited()
+    service.chat_pub.publish_stop_typing.assert_awaited_once_with(
+        chat_id,
+        sender_id,
+    )
+    redis.delete.assert_awaited_once_with(
+        service._get_typing_cache_key(chat_id, sender_id)
+    )
 
 
 @pytest.mark.asyncio

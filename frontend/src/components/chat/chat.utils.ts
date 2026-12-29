@@ -160,7 +160,10 @@ export const isMessageRead = (
     currentUserId: string,
     participants: Participant[]
 ) => {
-    if (message.sender_id !== currentUserId) {
+    const normalizedCurrentUserId = normalizeParticipantId(currentUserId)
+    if (
+        normalizeParticipantId(message.sender_id) !== normalizedCurrentUserId
+    ) {
         return false
     }
 
@@ -170,7 +173,9 @@ export const isMessageRead = (
     }
 
     const otherParticipants = participants.filter(
-        participant => getParticipantUserId(participant) !== currentUserId
+        participant =>
+            normalizeParticipantId(getParticipantUserId(participant)) !==
+            normalizedCurrentUserId
     )
     if (otherParticipants.length === 0) {
         return true
