@@ -116,6 +116,22 @@ class WebsocketService:
                     }
                 )
 
+            case "typing_start" | "typing_stop":
+                try:
+                    chat_id = UUID(data["chat_id"])
+                except (KeyError, TypeError, ValueError):
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "Invalid chat_id"
+                    })
+                    
+                    return
+
+                if data["type"] == "typing_start":
+                    await self.handle_typing(chat_id=chat_id, user_id=user_id)
+                else:
+                    await self.stop_typing(chat_id=chat_id, user_id=user_id)
+
             case _:
                 await websocket.send_json(
                     {
@@ -158,7 +174,7 @@ class WebsocketService:
         is_new_typing = await self.redis.set(
             key, 
             "1",
-            ex=TYPING_TTL_SECONDS,
+            expire_seconds=TYPING_TTL_SECONDS,
             nx=True
         )
 

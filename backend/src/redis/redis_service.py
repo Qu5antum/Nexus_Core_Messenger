@@ -178,7 +178,7 @@ class RedisService:
         self.initialize()
 
         try:
-            return bool(await self._client.expire(ttl_seconds))
+            return bool(await self._client.expire(key, ttl_seconds))
 
         except RedisError as e:
             logger.error(f"Error setting expire on key: {key}, {e}") 
