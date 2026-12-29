@@ -52,7 +52,9 @@ async def test_get_attachments_returns_inline_file_response_for_chat_participant
 
     assert str(result.path) == attachment.file_key
     assert result.media_type == "image/png"
-    assert result.headers["content-disposition"] == 'inline; filename="photo.png"'
+    assert result.headers["content-disposition"] == (
+        'inline; filename="photo.png"; filename*=UTF-8\'\'photo.png'
+    )
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
     service.helper.get_participant_or_403.assert_awaited_once_with(
         current_user_id,
