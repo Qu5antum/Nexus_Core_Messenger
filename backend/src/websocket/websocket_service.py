@@ -171,22 +171,20 @@ class WebsocketService:
     async def handle_typing(self, chat_id: UUID, user_id: UUID) -> None:
         key = self._get_typing_cache_key(chat_id, user_id)
 
-        is_new_typing = await self.redis.set(
-            key, 
+        await self.redis.set(
+            key,
             "1",
             expire_seconds=TYPING_TTL_SECONDS,
-            nx=True
+            nx=True,
         )
+        
+        await self.redis.expire(key, TYPING_TTL_SECONDS)
 
-        if is_new_typing:
-            await self.chat_pub.publish_start_typing(
-                chat_id,
-                user_id,
-                TYPING_TTL_SECONDS
-            )
-
-        else:
-            await self.redis.expire(key, TYPING_TTL_SECONDS)
+        await self.chat_pub.publish_start_typing(
+            chat_id,
+            user_id,
+            TYPING_TTL_SECONDS,
+        )
 
     async def stop_typing(self, chat_id: UUID, user_id: UUID) -> None:
         key = self._get_typing_cache_key(chat_id, user_id)
