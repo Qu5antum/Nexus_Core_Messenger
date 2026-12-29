@@ -25,6 +25,7 @@ type UseChatWebSocketOptions = {
     scrollToBottom: (smooth?: boolean) => void
     onParticipantRemoved: (message?: string) => void
     onChatUpdated?: () => void | Promise<void>
+    setWebSocket: React.Dispatch<React.SetStateAction<WebSocket | null>>
 }
 
 const normalizeId = (value: unknown): string =>
@@ -42,8 +43,10 @@ export function useChatWebSocket({
 		scrollToBottom,
 		onParticipantRemoved,
 		onChatUpdated,
+		setWebSocket,
 }: UseChatWebSocketOptions) {
-    const wsRef = useRef<WebSocket | null>(null)
+		const wsRef = useRef<WebSocket | null>(null)
+    const [connectionAttempt, setConnectionAttempt] = useState(0)
     const chatIdRef = useRef(chatId)
     const scrollToBottomRef = useRef(scrollToBottom)
     const readTimerRef = useRef<number | null>(null)
@@ -135,6 +138,7 @@ export function useChatWebSocket({
         }
 
         let isCleanedUp = false
+        let reconnectTimer: number | null = null
         const ws = new WebSocket(buildWsUrl(activeToken))
         wsRef.current = ws
 
@@ -213,6 +217,8 @@ export function useChatWebSocket({
 
         ws.onopen = () => {
             console.log('WebSocket connected')
+            setWebSocket(ws)
+            scheduleMarkChatRead()
 
             const activeChatId = chatIdRef.current
             if (!activeChatId) {
@@ -533,8 +539,13 @@ export function useChatWebSocket({
         }
 
         ws.onclose = () => {
+            setWebSocket(previous => previous === ws ? null : previous)
             if (!isCleanedUp) {
                 console.log('WebSocket disconnected')
+                reconnectTimer = window.setTimeout(() => {
+                    reconnectTimer = null
+                    setConnectionAttempt(previous => previous + 1)
+                }, 1500)
             }
         }
 
@@ -546,6 +557,10 @@ export function useChatWebSocket({
                 readTimerRef.current = null
             }
             clearAllTypingUsers()
+            if (reconnectTimer !== null) {
+                window.clearTimeout(reconnectTimer)
+                reconnectTimer = null
+            }
             if (
                 ws.readyState === WebSocket.OPEN ||
                 ws.readyState === WebSocket.CONNECTING
@@ -557,6 +572,7 @@ export function useChatWebSocket({
             }
         }
 	}, [
+        connectionAttempt,
 		token,
 		currentUserId,
 		setMessages,
@@ -564,6 +580,7 @@ export function useChatWebSocket({
 		setParticipants,
 		onParticipantRemoved,
 		onChatUpdated,
+        setWebSocket,
         clearAllTypingUsers,
         clearTypingUser,
 	])

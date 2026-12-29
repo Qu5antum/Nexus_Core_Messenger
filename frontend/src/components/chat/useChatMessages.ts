@@ -22,6 +22,7 @@ type UseChatMessagesOptions = {
     selectedFile: File | null
     setSelectedFile: (file: File | null) => void
     scrollToBottom: () => void
+    webSocket: WebSocket | null
 }
 
 export function useChatMessages({
@@ -32,6 +33,7 @@ export function useChatMessages({
     selectedFile,
     setSelectedFile,
     scrollToBottom,
+    webSocket,
 }: UseChatMessagesOptions) {
     const [text, setText] = useState('')
     const [replyingTo, setReplyingTo] = useState<Message | null>(null)
@@ -65,24 +67,38 @@ export function useChatMessages({
             setText('')
             setSelectedFile(null)
 
-            const data = replyingTo
-                ? await replyToMessageApi(
-                      chatId,
-                      replyingTo.id,
-                      textToSend || undefined,
-                      fileToSend || undefined
-                  )
-                : await sendMessage(
-                      chatId,
-                      textToSend || undefined,
-                      fileToSend || undefined
-                  )
-            setMessages(previous => {
-                if (previous.some(message => message.id === data.id)) {
-                    return previous
-                }
-                return [...previous, data]
-            })
+            const canSendViaWebSocket =
+                !replyingTo &&
+                !fileToSend &&
+                Boolean(textToSend) &&
+                webSocket?.readyState === WebSocket.OPEN
+
+            if (canSendViaWebSocket) {
+                webSocket!.send(JSON.stringify({
+                    type: 'send_message',
+                    chat_id: chatId,
+                    payload: { text: textToSend },
+                }))
+            } else {
+                const data = replyingTo
+                    ? await replyToMessageApi(
+                          chatId,
+                          replyingTo.id,
+                          textToSend || undefined,
+                          fileToSend || undefined
+                      )
+                    : await sendMessage(
+                          chatId,
+                          textToSend || undefined,
+                          fileToSend || undefined
+                      )
+                setMessages(previous => {
+                    if (previous.some(message => message.id === data.id)) {
+                        return previous
+                    }
+                    return [...previous, data]
+                })
+            }
             setReplyingTo(null)
             window.setTimeout(scrollToBottom, 50)
         } catch (cause) {

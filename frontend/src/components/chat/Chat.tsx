@@ -37,6 +37,7 @@ export default function Chat() {
     const currentUserId = localStorage.getItem('user_id') || ''
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const messageRefs = useRef(new Map<string, HTMLDivElement>())
+    const [webSocket, setWebSocket] = useState<WebSocket | null>(null)
     const highlightTimerRef = useRef<number | null>(null)
     const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null)
     const [pendingJumpId, setPendingJumpId] = useState<string | null>(null)
@@ -129,6 +130,7 @@ export default function Chat() {
         selectedFile: attachments.selectedFile,
         setSelectedFile: attachments.setSelectedFile,
         scrollToBottom: () => scrollToBottom(),
+        webSocket,
     })
     const voiceRecording = useVoiceRecording({
         setSelectedFile: attachments.setSelectedFile,
@@ -150,6 +152,7 @@ export default function Chat() {
 			scrollToBottom: scrollToBottomIfNear,
 			onParticipantRemoved: handleParticipantRemoved,
 			onChatUpdated: chatData.refreshChat,
+			setWebSocket,
 		})
 
     const currentUsername = localStorage.getItem('username') || ''
