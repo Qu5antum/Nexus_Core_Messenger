@@ -1,6 +1,6 @@
 """add_last_read_at_in_participant
 
-Revision ID: =0003
+Revision ID: 0003
 Revises: 0002
 Create Date: 2026-09-20 16:49:37.294821
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '=0003'
+revision: str = '0003'
 down_revision: Union[str, Sequence[str], None] = '0002'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

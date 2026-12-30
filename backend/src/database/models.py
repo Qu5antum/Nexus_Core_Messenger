@@ -19,6 +19,11 @@ class MessageType(str, Enum):
     VOICE = "voice"
     FILE = "file"
 
+class ChatRole(str, Enum):
+    OWNER = "owner"
+    ADMIN = "admin"
+    MEMBER = "member"
+
 
 class Base(DeclarativeBase):
     id: Mapped[uuid.UUID] = mapped_column(
@@ -78,7 +83,6 @@ class User(Base):
 
     participation_in_chats: Mapped[list['ChatParticipant']] = relationship(back_populates="user")
     messages: Mapped[list["Message"]] = relationship(back_populates="sender")
-    own_chats: Mapped[list["Chat"]] = relationship(back_populates="owner")
 
     contacts: Mapped[list["UserContact"]] = relationship(
         foreign_keys="[UserContact.owner_id]",
@@ -131,9 +135,6 @@ class Chat(Base):
     chat_avatar_url: Mapped[str | None] = mapped_column(default=None)
     description: Mapped[str | None] = mapped_column(default=None)
 
-    owner_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("users.id"))
-    owner: Mapped[Optional['User']] = relationship(back_populates="own_chats")
-
     chat_participants: Mapped[list['ChatParticipant']] = relationship(
         back_populates="chat",
         cascade="all, delete-orphan",
@@ -156,6 +157,11 @@ class ChatParticipant(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     user: Mapped['User'] = relationship(back_populates="participation_in_chats")
 
+    role: Mapped[ChatRole] = mapped_column(
+        default=ChatRole.MEMBER,
+        nullable=False,
+    )
+
     joined_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(),
@@ -166,6 +172,21 @@ class ChatParticipant(Base):
     last_read_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=True
+    )
+
+    muted_until: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    left_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    is_hidden: Mapped[bool] = mapped_column(
+        default=False,
+        nullable=False,
     )
 
 
