@@ -112,6 +112,8 @@ class MessageRepository(BaseRepository):
             select(func.count(self.model.id))
             .join(
                 ChatParticipant,
+                ChatParticipant.left_at == None,
+                ChatParticipant.is_hidden.is_(False),
                 (ChatParticipant.chat_id == self.model.chat_id)
                 & (ChatParticipant.user_id == sender_id),
             )

@@ -28,20 +28,20 @@ class Helper:
 
 			return chat
 
-	async def get_owner_or_403(self, owner_id: UUID, chat_id: UUID) -> Optional[Chat]:
+	async def get_owner_admin_or_403(self, current_user_id: UUID, chat_id: UUID) -> Optional[Chat]:
 		async with self.uow_factory() as uow:
-			is_owner = await uow.chats.get_chat_by_owner_id(owner_id, chat_id)
+			is_owner = await uow.chat_participants.get_chat_participant_id_owner_or_admin_by_user_id_chat_id(chat_id, current_user_id)
 			
 			if not is_owner:
 				logger.warning(
-					"User not owner of this chat",
+					"Permision denied for this group chat",
 					extra={
 						"chat_id": str(chat_id),
-						"user_id": str(owner_id)
+						"user_id": str(current_user_id)
 					}
 				)
 
-				raise AccessDeniedException("Permision denied, this group chat not belong to user")
+				raise AccessDeniedException("Permision denied for this group chat")
 
 			return is_owner
 

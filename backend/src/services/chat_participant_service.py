@@ -3,12 +3,14 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import json
 from typing import Callable
+from datetime import datetime, timezone
 
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.api.schemas.chat_schema import ChatParticipantResponse
+from src.database.models import ChatRole
 from .helper import Helper
 from .file_service import FileService
 from src.redis.redis_service import RedisService
@@ -82,7 +84,7 @@ class ChatParticipantService:
 			logger.warning("Chat is private, not group chat", extra={"chat_id": str(chat_id)})
 			raise BadRequestException("Chat is not group, you can't add participant")
 
-		await self.helper.get_owner_or_403(current_user_id, chat_id)
+		await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
 
 		try:
 			async with self.uow_factory() as uow:
@@ -101,17 +103,24 @@ class ChatParticipantService:
 
 					raise AccessDeniedException("User can't add yourself to chat")
 
-				is_participant = await uow.chat_participants.check_is_participant_in_chat(user_id, chat_id)
+				participant = await uow.chat_participants.check_is_participant_in_chat(user_id, chat_id)
 
-				if is_participant:
-					logger.warning(
-						"User already participant of the chat",
-						extra={"chat_id": str(chat_id), "user_id": str(user_id)}
-					)
+				if participant:
+					if participant.left_at is None and not participant.is_hidden:
+						logger.warning(
+							"User already participant of the chat",
+							extra={"chat_id": str(chat_id), "user_id": str(user_id)}
+						)
 
-					raise BadRequestException("User already in the chat")
+						raise BadRequestException("User already in the chat")
 
-				await uow.chat_participants.create(chat_id=chat_id, user_id=user_id)
+					participant.left_at = None
+					participant.is_hidden = False
+					participant.updated_at = datetime.now(timezone.utc)
+					await uow.flush()
+
+				else:
+					await uow.chat_participants.create(chat_id=chat_id, user_id=user_id)
 
 		except (SQLAlchemyError, IntegrityError) as e:
 			logger.error(
@@ -152,52 +161,89 @@ class ChatParticipantService:
 
 		return {"detail": "New participant added to the chat"}
 
-	async def remove_participant_from_chat(self, chat_id: UUID, participant_id: UUID, current_user_id: UUID) -> dict[str, str]:
+	async def remove_participant_from_chat(
+		self,
+		chat_id: UUID,
+		participant_id: UUID,
+		current_user_id: UUID,
+	) -> dict[str, str]:
 		chat = await self.helper.get_chat_or_404(chat_id)
 
 		if not chat.is_group:
 			logger.warning("Chat is private, not group chat", extra={"chat_id": str(chat_id)})
-			
-			raise BadRequestException("Chat is not group, you can't add participant")
+			raise BadRequestException("Chat is not group, you can't remove participant")
 
-		await self.helper.get_owner_or_403(current_user_id, chat_id)
+		admin_participant = await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
 
-		participant = await self.helper.get_participant_or_404(participant_id)
+		if getattr(admin_participant, "id", None) == participant_id:
+			logger.warning(
+				"Participant can't remove himself from chat, chat id: %s, user id: %s",
+				chat_id,
+				current_user_id,
+			)
 
-		await self.helper.get_participant_or_403(participant.user_id, chat_id)
-
-		removed_user_id = participant.user_id
+			raise BadRequestException("Participant can't remove himself from chat")
 
 		try:
 			async with self.uow_factory() as uow:
-				await uow.chat_participants.delete(participant)
+				participant = await uow.chat_participants.get_participant_by_id_chat_id(
+					chat_id,
+					participant_id,
+				)
 
-		except (SQLAlchemyError, IntegrityError) as e:
+				if not participant:
+					logger.warning(
+						"Participant not found, chat id: %s, participant id: %s",
+						chat_id,
+						participant_id,
+					)
+
+					raise NotFoundException("Participant not found")
+
+				if participant.user_id == current_user_id:
+					raise BadRequestException("Participant can't remove himself from chat")
+
+				if participant.role == ChatRole.OWNER:
+					logger.warning(
+						"Not possible to delete owner from chat, chat id: %s, user id: %s, participant id: %s",
+						chat_id,
+						current_user_id,
+						participant_id,
+					)
+
+					raise AccessDeniedException("Not possible to delete owner from chat")
+
+				if participant.left_at is not None:
+					return {"detail": "User already removed from the chat"}
+
+				removed_user_id = participant.user_id
+
+				participant.left_at = datetime.now(timezone.utc)
+				participant.role = ChatRole.MEMBER
+				participant.updated_at = datetime.now(timezone.utc)
+				participant.is_hidden = True
+
+				await uow.flush()
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
 			logger.error(
 				f"Database error, participant not removed: {e}",
 				exc_info=True,
-				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)}
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
 			)
-
 			raise DatabaseException("Database error, participant not removed") from e
 
 		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
-		
-		logger.info(f"Participants removed from redis cache, chat id: {chat_id}")
-
 		await self.redis.delete(self._get_user_chats_cache_key(removed_user_id))
 		await self.redis.delete(self._get_common_chats_of_user_cache_key(removed_user_id))
-
-		logger.info(f"User chats removed from redis cahce, user id: {removed_user_id}")
 
 		try:
 			logger.info(
 				"participant.remove event published",
 				extra={"chat_id": str(chat_id), "user_id": str(removed_user_id)},
 			)
-			
 			await self.chat_pub.publish_participant_remove_from_the_chat(chat_id, removed_user_id)
-
 		except Exception:
 			logger.exception(
 				"Participant was removed, but participant.remove event could not be published",
@@ -206,7 +252,7 @@ class ChatParticipantService:
 
 		logger.info(
 			"User successfully removed from the chat",
-			extra={"chat_id": str(chat_id), "user_id": str(current_user_id)}
+			extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
 		)
 
 		return {"detail": "User removed from the chat"}
@@ -253,46 +299,58 @@ class ChatParticipantService:
 
 		return self._attach_live_online_status(validated_participants)
 
-	async def leave_chat(self, chat_id: UUID, current_user_id: UUID) -> dict[str, str]: 
+	async def leave_chat(self, chat_id: UUID, current_user_id: UUID) -> dict[str, str]:
 		try:
 			async with self.uow_factory() as uow:
-				chat = await self.helper.get_chat_or_404(chat_id)
+				await self.helper.get_chat_or_404(chat_id)
 
-				participant = await self.helper.get_participant_or_403(current_user_id, chat_id)
+				participant = await uow.chat_participants.get_participant_by_user_id_chat_id(
+					chat_id,
+					current_user_id,
+				)
 
-				if chat.owner_id == current_user_id:
-					logger.warning(
-						"Owner can't leave chat if chat has participants",
-						extra={
-							"user_id": str(current_user_id),
-							"chat_id": str(chat_id),
-						},
+				if not participant:
+					raise NotFoundException("Participant not found")
+
+				if participant.left_at is not None:
+					return {"detail": "User already left the chat"}
+
+				if participant.role == ChatRole.OWNER:
+					has_another_owner = await uow.chat_participants.has_other_owner(
+						chat_id=chat_id,
+						exclude_user_id=current_user_id,
 					)
 
-					raise BadRequestException("Owner can't leave chat, make owner another user or delete chat")
+					if not has_another_owner:
+						logger.warning(
+							"Owner can't leave chat without another owner, chat_id=%s, user_id=%s",
+							chat_id,
+							current_user_id,
+						)
 
-				await uow.chat_participants.delete(participant)
+						raise BadRequestException("Owner can't leave chat, make another user owner or delete chat")
 
-		except (SQLAlchemyError, IntegrityError) as e:
+				participant.left_at = datetime.now(timezone.utc)
+				participant.updated_at = datetime.now(timezone.utc)
+				participant.is_hidden = True
+				participant.role = ChatRole.MEMBER
+
+				await uow.flush()
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
 			logger.error(
-				f"Database error, participant not removed: {e}",
+				"Database error, participant not removed: %s",
+				e,
 				exc_info=True,
-				extra={
-					"chat_id": str(chat_id),
-					"user_id": str(current_user_id)
-				}
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
 			)
 
-			raise DatabaseException("Database error, pariticpant not removed") from e
+			raise DatabaseException("Database error, participant not removed") from e
 
 		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
-		
-		logger.info(f"Participant removed from redis cache, chat_id: {chat_id}")
-
 		await self.redis.delete(self._get_user_chats_cache_key(current_user_id))
 		await self.redis.delete(self._get_common_chats_of_user_cache_key(current_user_id))
-
-		logger.info(f"User chats removed from redis cache, user_id: {current_user_id}")
 
 		try:
 			logger.info(
@@ -309,14 +367,11 @@ class ChatParticipantService:
 			)
 
 		logger.info(
-			"Chat group is empty, chat deleted",
-			extra={
-				"user_id": str(current_user_id),
-				"chat_id": str(chat_id)
-			}
+			"User successfully left the chat",
+			extra={"user_id": str(current_user_id), "chat_id": str(chat_id)},
 		)
 
-		return {"detail": "User successfully leaved from chat"}
+		return {"detail": "User successfully left the chat"}
 
 	async def search_participant_in_chats_by_username(self, chat_id: UUID, current_user_id: UUID, query: str) -> list[ChatParticipantResponse]:
 		chat = await self.helper.get_chat_or_404(chat_id)

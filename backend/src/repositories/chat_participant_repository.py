@@ -4,7 +4,7 @@ from sqlalchemy.orm import selectinload
 from typing import Optional
 
 from .base_repository import BaseRepository
-from src.database.models import ChatParticipant, Chat, UserContact, User
+from src.database.models import ChatParticipant, Chat, UserContact, ChatRole
 from src.api.schemas.chat_schema import ChatParticipantResponse
 
 
@@ -49,7 +49,9 @@ class ChatParticipantRepository(BaseRepository):
 			select(self.model)
 			.where(
 				self.model.user_id == user_id,
-				self.model.chat_id == chat_id
+				self.model.chat_id == chat_id,
+				self.model.left_at == None,
+				self.model.is_hidden.is_(False)
 			)
 		)
 
@@ -63,7 +65,10 @@ class ChatParticipantRepository(BaseRepository):
 		stmt = (
 			select(self.model)
 			.options(selectinload(self.model.user))
-			.where(self.model.chat_id == chat_id)
+			.where(
+				self.model.chat_id == chat_id,
+				self.model.left_at == None
+			)
 		)
 
 		result = await self.session.execute(stmt)
@@ -108,10 +113,13 @@ class ChatParticipantRepository(BaseRepository):
 
 		return items
 
-	async def get_user_participant_in_chats(self, user_id: UUID) -> list[ChatParticipant]:
+	async def get_user_participant_in_chats(self, user_id: UUID) -> list[UUID]:
 		result = await self.session.execute(
-			select(self.model)
-			.where(self.model.user_id == user_id)
+			select(self.model.chat_id)
+			.where(
+				self.model.user_id == user_id,
+				self.model.is_hidden.is_(False)
+			)
 		)
 
 		return result.scalars().all()
@@ -124,15 +132,16 @@ class ChatParticipantRepository(BaseRepository):
 
 		return list(result.scalars().all())
 
-	async def check_is_participant_in_chat(self, user_id: UUID, chat_id: UUID) -> Optional[bool]:
-		stmt = select(
-			exists().where(
+	async def check_is_participant_in_chat(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
+		result = await self.session.execute(
+			select(self.model)
+			.where(
 				self.model.user_id == user_id,
 				self.model.chat_id == chat_id
 			)
 		)
 
-		return await self.session.scalar(stmt)
+		return result.scalar_one_or_none()
 
 	async def search_participants_in_chat(
 		self,
@@ -146,7 +155,10 @@ class ChatParticipantRepository(BaseRepository):
 			select(self.model)
 			.options(selectinload(self.model.user))
 			.join(self.model.user)
-			.where(self.model.chat_id == chat_id)
+			.where(
+				self.model.chat_id == chat_id,
+				self.model.left_at == None
+			)
 		)
 
 		result = await self.session.execute(stmt)
@@ -200,4 +212,52 @@ class ChatParticipantRepository(BaseRepository):
 			)
 
 		return items
-	
+
+	async def get_chat_participant_id_owner_or_admin_by_user_id_chat_id(self, chat_id: UUID, user_id: UUID) -> Optional[ChatParticipant]: 
+		result = await self.session.execute(
+			select(self.model.id)
+			.where(
+				self.model.user_id == user_id,
+				self.model.chat_id == chat_id,
+				self.model.role.in_(ChatRole.OWNER, ChatRole.ADMIN)
+			)
+			.limit(1)
+		)
+
+		return result.scalar_one_or_none()
+
+	async def get_participant_by_user_id_chat_id(self, chat_id: UUID, user_id: UUID) -> Optional[ChatParticipant]:
+		result = await self.session.execute(
+			select(self.model)
+			.where(
+				self.model.user_id == user_id,
+				self.model.chat_id == chat_id,
+			)
+			.limit(1)
+		)
+
+		return result.scalar_one_or_none()
+
+	async def get_participant_by_id_chat_id(self, chat_id: UUID, participant_id: UUID) -> Optional[ChatParticipant]:
+		result = await self.session.execute(
+			select(self.model)
+			.where(
+				self.model.id == participant_id,
+				self.model.chat_id == chat_id,
+				self.model.left_at == None
+			)
+		)
+
+		return result.scalar_one_or_none()
+
+	async def has_other_owner(self, chat_id: UUID, exclude_user_id: UUID) -> bool:
+		stmt = select(
+			exists().where(
+				self.model.chat_id == chat_id,
+				self.model.user_id != exclude_user_id,
+				self.model.role == ChatRole.OWNER,
+				self.model.left_at.is_(None),
+			)
+		)
+		return bool(await self.session.scalar(stmt))
+
