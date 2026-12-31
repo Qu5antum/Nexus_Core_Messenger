@@ -1,6 +1,7 @@
 from uuid import UUID
 import logging
 from typing import Optional, Callable
+from datetime import datetime, timezone
 
 from src.database.models import Chat, ChatParticipant, Message, User, UserContact
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -13,6 +14,16 @@ logger = logging.getLogger("helper")
 class Helper:
 	def __init__(self, uow_factory: Callable[[], UnitOfWork]):
 		self.uow_factory = uow_factory
+
+	@staticmethod
+	def check_is_muted(muted_until: datetime | None) -> bool:
+		if muted_until is None:
+			return False
+
+		if muted_until.tzinfo is None:
+			muted_until = muted_until.replace(tzinfo=timezone.utc)
+
+		return muted_until > datetime.now(timezone.utc)
 
 	async def get_chat_or_404(self, chat_id: UUID) -> Optional[Chat]:
 		async with self.uow_factory() as uow:

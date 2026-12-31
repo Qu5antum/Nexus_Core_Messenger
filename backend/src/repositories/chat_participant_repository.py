@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 from sqlalchemy import select, func, exists
 from sqlalchemy.orm import selectinload
@@ -10,6 +11,26 @@ from src.api.schemas.chat_schema import ChatParticipantResponse
 
 class ChatParticipantRepository(BaseRepository):
 	model = ChatParticipant
+
+	async def get_muted_until_by_chat_ids(
+		self,
+		user_id: UUID,
+		chat_ids: list[UUID],
+	) -> dict[UUID, datetime | None]:
+		if not chat_ids:
+			return {}
+
+		stmt = select(self.model.chat_id, self.model.muted_until).where(
+			self.model.user_id == user_id,
+			self.model.chat_id.in_(chat_ids),
+			self.model.left_at.is_(None),
+		)
+		result = await self.session.execute(stmt)
+
+		return {
+			row.chat_id: row.muted_until
+			for row in result
+		}
 
 	async def get_private_chat_of_two_user(self, user_id: UUID, current_user_id: UUID) -> Optional[Chat]:
 		participant_subquery = (

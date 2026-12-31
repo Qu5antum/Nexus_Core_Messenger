@@ -175,6 +175,8 @@ class ChatRepository(BaseRepository):
 			.where(
 				self.model.id.in_(chat_ids),
 				ChatParticipant.user_id == user_id,
+				ChatParticipant.left_at == None,
+				ChatParticipant.is_hidden.is_(False)
 			)
 			.distinct()
 		)
