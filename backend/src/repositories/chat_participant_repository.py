@@ -65,7 +65,7 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
+	async def get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.where(

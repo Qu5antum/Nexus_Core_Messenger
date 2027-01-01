@@ -73,7 +73,7 @@ class Helper:
 
 	async def get_participant_or_403(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		async with self.uow_factory() as uow:
-			participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden(
+			participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(
 				user_id,
 				chat_id
 			)

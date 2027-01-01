@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import json
 from typing import Callable
 
-from src.database.models import MessageType, Message, MessageAttachment
+from src.database.models import MessageType, Message, MessageAttachment, ChatRole
 from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate, MessagesPaginatedRequest
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -405,17 +405,6 @@ class MessageService:
                         "message_id": str(message.id)
                     }
                 )
-
-                for file_key in file_keys:
-                    remaining_count = await uow.message_attachments.count_attachments_that_has_same_file_key(file_key)
-        
-                    if remaining_count == 0:
-                        try:
-                            await self.file_service.delete_file(file_key=file_key)
-                            logger.info(f"File in attachment deleted, file key: {file_key}")
-        
-                        except Exception as e:
-                            logger.warning(f"Failed to delete file from storage, file_key={file_key}: {e}")
         
                 chat = await uow.chats.get_chat_with_participants(chat_id)
 
@@ -431,6 +420,24 @@ class MessageService:
             )
 
             raise DatabaseException("Database error, message not deleted") from e
+
+        if file_keys:
+            async with self.uow_factory() as uow:
+                for file_key in file_keys:
+                    remaining_count = await uow.message_attachments.count_attachments_that_has_same_file_key(
+                        file_key
+                    )
+                    
+                    if remaining_count == 0:
+                        try:
+                            await self.file_service.delete_file(file_key=file_key)
+                            logger.info("File in attachment deleted, file key: %s", file_key)
+                        except Exception as e:
+                            logger.warning(
+                                "Failed to delete file from storage, file_key=%s: %s",
+                                file_key,
+                                e,
+                            )
 
         if chat:
             for participant in chat.chat_participants:
@@ -507,6 +514,7 @@ class MessageService:
             for message in messages
         ]
 
+    # temporary method
     async def get_message_by_id(self, message_id: UUID, current_user_id: UUID) -> MessageResponse:
         cache_key = self._get_message_by_id_cache_key(message_id)
 
@@ -586,10 +594,13 @@ class MessageService:
 
     async def forward_message(
         self,
+        chat_id: UUID,
         current_user_id: UUID,
         chat_ids: list[UUID],
         message_id: UUID,
     ) -> dict:
+        await self.helper.get_chat_or_404(chat_id)
+
         unique_chat_ids = list(set(chat_ids))
 
         if not unique_chat_ids:
@@ -618,7 +629,16 @@ class MessageService:
 
                     raise NotFoundException("Message not found")
 
-                participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden(
+                if message.chat_id != chat_id:
+                    logger.warning(
+                        "Message not belong to this chat, chat id: %s, message id: %s",
+                        chat_id,
+                        message_id
+                    )
+
+                    raise BadRequestException("Message not belong to this chat")
+
+                participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(
                     current_user_id,
                     message.chat_id
                 )
@@ -810,7 +830,7 @@ class MessageService:
         message_create: MessageRequest, 
         file: UploadFile | None = None
     ) -> MessageResponse:
-        chat = await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_chat_or_404(chat_id)
 
         participant = await self.helper.get_participant_or_403(
             sender_id,
@@ -846,7 +866,7 @@ class MessageService:
 
         message = await self.helper.get_message_or_404(message_id)
 
-        if chat.id != message.chat_id:
+        if chat_id != message.chat_id:
             logger.warning("Message do not belong to this chat, chat id: %s, message id: %s", chat_id, message_id)
 
             raise BadRequestException("Message do not belong to this chat")
@@ -957,3 +977,113 @@ class MessageService:
         )
 
         return message_response
+
+    async def delete_message_for_owner_admin_in_chat(self, chat_id: UUID, message_id: UUID, current_user_id: UUID) -> dict[str, str]:
+        await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
+
+        file_keys: set[str] = set()
+
+        try:
+            async with self.uow_factory() as uow:
+                message = await uow.messages.get_message_with_attachments_with_sender_and_reply(message_id)
+
+                if not message:
+                    logger.warning(
+                        "Message not found, message id: %s",
+                        message_id
+                    )
+
+                    raise NotFoundException("Message not found")
+
+                if chat_id != message.chat_id:
+                    logger.warning(
+                        "Message does not belong to this chat, chat id: %s, message id: %s",
+                        chat_id,
+                        message_id
+                    )
+
+                    raise BadRequestException("Message does not belong to this chat")
+
+                participant = await uow.chat_participants.get_participant_by_user_id_chat_id(chat_id, message.sender_id)
+
+                if not participant:
+                    logger.warning(
+                        "Participant not found, chat id: %s, user id: %s",
+                        chat_id, 
+                        message.sender_id
+                    )
+
+                    raise NotFoundException("Participant not found")
+
+                if participant.role == ChatRole.OWNER:
+                    logger.warning(
+                        "Not possible to delete owner message, chat id: %s, message id: %s, user id: %s",
+                        chat_id,
+                        message_id,
+                        current_user_id
+                    )
+
+                    raise AccessDeniedException("Not possible to delete owner message")
+
+                attachments = await uow.message_attachments.get_attachments_by_message_id(message_id=message_id)
+                file_keys = {att.file_key for att in attachments if att.file_key}
+
+                await uow.messages.delete(message)
+
+                await uow.commit()
+
+                chat = await uow.chats.get_chat_with_participants(chat_id)
+
+        except (SQLAlchemyError, IntegrityError) as e:
+            logger.error(
+                f"Message not deleted, database error: {e}",
+                exc_info=True,
+                extra={
+                    "chat_id": str(chat_id),
+                    "message_id": str(message_id),
+                    "user_id": str(current_user_id)
+                }
+            )
+
+            raise DatabaseException("Message not deleted") from e
+
+        if file_keys:
+            async with self.uow_factory() as uow:
+                for file_key in file_keys:
+                    remaining_count = await uow.message_attachments.count_attachments_that_has_same_file_key(
+                        file_key
+                    )
+
+                    if remaining_count == 0:
+                        try:
+                            await self.file_service.delete_file(file_key=file_key)
+                            logger.info("File in attachment deleted, file key: %s", file_key)
+                        except Exception as e:
+                            logger.warning(
+                                "Failed to delete file from storage, file_key=%s: %s",
+                                file_key,
+                                e,
+                            )
+
+        if chat:
+            for participant in chat.chat_participants:
+                await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
+
+                logger.info(
+                    "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                    chat_id,
+                    participant.user_id,
+                )
+
+        await self.redis.delete(self._get_message_by_id_cache_key(message_id))
+        logger.info(f"Message removed from redis cache, message_id: {message_id}")
+
+        logger.info(
+            "Message successfully deleted, chat id: %s, message id: %s, user id: %s",
+            chat_id,
+            message_id,
+            current_user_id
+        )
+
+        return {"detail": "Message deleted"}

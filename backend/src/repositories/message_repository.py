@@ -144,4 +144,5 @@ class MessageRepository(BaseRepository):
             )
             .where(self.model.id == message_id)
         )
-        return result.scalar_one_or_none()
+        
+        return result.scalar_one_or_none()  

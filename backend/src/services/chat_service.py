@@ -522,7 +522,7 @@ class ChatService:
 
 		try:
 			async with self.uow_factory() as uow:
-				participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden(
+				participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(
 					current_user_id,
 					chat_id
 				)

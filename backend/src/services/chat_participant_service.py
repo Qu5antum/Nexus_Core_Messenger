@@ -711,7 +711,6 @@ class ChatParticipantService:
 
 					raise AccessDeniedException("Invalid password")
 
-
 				target_participant = await uow.chat_participants.get_participant_by_id_with_left_at_none(participant_id, chat_id)
 
 				if not target_participant:
