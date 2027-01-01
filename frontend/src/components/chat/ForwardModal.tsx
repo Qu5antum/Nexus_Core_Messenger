@@ -6,7 +6,6 @@ type Chat = {
     title?: string | null
     avatar?: string
     description?: string | null
-    owner_id?: string | null
     is_group?: boolean
     last_message?: string | null
     last_message_time?: string | null

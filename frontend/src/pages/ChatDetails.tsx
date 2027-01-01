@@ -49,6 +49,14 @@ export default function ChatDetails() {
     const [error, setError] = useState<string | null>(null)
 
     const isGroupChat = chat?.is_group === true
+    const currentParticipant = participants.find(
+        participant =>
+            normalizeParticipantId(getParticipantUserId(participant)) ===
+            normalizedCurrentUserId
+    )
+    const canManageChat =
+        currentParticipant?.role === 'owner' ||
+        currentParticipant?.role === 'admin'
     const privateParticipant = !isGroupChat
         ? participants.find(
               participant =>
@@ -298,7 +306,7 @@ export default function ChatDetails() {
                         participants={participants}
                         onlineUsers={onlineUsers}
                         userAvatarUrls={userAvatarUrls}
-                        isOwner={chat.owner_id === currentUserId}
+                        canManage={canManageChat}
                         onAddParticipant={handleAddParticipant}
                         onRemoveParticipant={handleRemoveParticipant}
                         onLeaveChat={() => void handleLeaveChat()}

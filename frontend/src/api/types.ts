@@ -44,8 +44,9 @@ export type ChatResponse = {
     title: string | null
     chat_avatar_url: string | null
     description: string | null
-    owner_id: string | null
 }
+
+export type ChatRole = 'owner' | 'admin' | 'member'
 
 export type ChatParticipantResponse = {
     id: string
@@ -54,6 +55,10 @@ export type ChatParticipantResponse = {
     joined_at: string
     last_read_at: string | null
     alias: string | null
+    role: ChatRole
+    muted_until: string | null
+    left_at: string | null
+    is_hidden: boolean
     user: UserResponse
 }
 

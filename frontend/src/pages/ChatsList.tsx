@@ -18,6 +18,7 @@ import {
 		createGroupChat,
 		updateChat,
 		getUnreadMessagesCount,
+    getParticipants,
     searchChats,
 } from '../api/chats'
 import type { ChatResponse } from '../api/types'
@@ -28,7 +29,7 @@ type Chat = {
     title?: string | null
     avatar?: string
     description?: string | null
-    owner_id?: string | null
+    can_manage?: boolean
     is_group?: boolean
     last_message?: string | null
     last_message_time?: string | null
@@ -38,7 +39,6 @@ type Chat = {
 type ChatUpdate = {
     title?: string
     description?: string
-    owner_id?: string
     file?: File | null
 }
 
@@ -137,9 +137,27 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                 const chatWithAvatar = await loadChatAvatar(chat)
                 try {
                     const unreadCount = await getUnreadMessagesCount(chat.id)
+                    let canManage = false
+                    if (chat.is_group) {
+                        try {
+                            const participants = await getParticipants(chat.id)
+                            const currentParticipant = participants.find(
+                                participant => participant.user_id === currentUserId
+                            )
+                            canManage =
+                                currentParticipant?.role === 'owner' ||
+                                currentParticipant?.role === 'admin'
+                        } catch (e) {
+                            console.error(
+                                `Failed to get participants for chat ${chat.id}:`,
+                                e
+                            )
+                        }
+                    }
                     return {
                         ...chatWithAvatar,
                         unread_count: Number(unreadCount) || 0,
+                        can_manage: canManage,
                     }
                 } catch (e) {
                     console.error(
@@ -399,6 +417,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                 {
                     ...newChat,
                     unread_count: 0,
+                    can_manage: true,
                 },
                 ...prev,
             ])
@@ -418,7 +437,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
     }
 
     const handleStartEdit = (chat: Chat) => {
-        if (!chat.is_group || chat.owner_id !== currentUserId) {
+        if (!chat.is_group || !chat.can_manage) {
             return
         }
         setEditingChatId(chat.id)
@@ -487,8 +506,8 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
         if (!chat) {
             return
         }
-        if (!chat.is_group || chat.owner_id !== currentUserId) {
-            setError('Только владелец может изменить чат')
+        if (!chat.is_group || !chat.can_manage) {
+            setError('Недостаточно прав для изменения чата')
             return
         }
         const newTitle = editingTitle.trim()
@@ -629,7 +648,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                     filteredChats.map((chat) => {
                         const name = getChatName(chat)
                         const isActive = String(chat.id) === String(chatId)
-                        const isOwner = chat.is_group && chat.owner_id === currentUserId
+                        const canManage = chat.is_group && chat.can_manage === true
 						return (
                             <div key={chat.id} className={`chat-item-wrapper ${isActive ? 'active' : ''}`}>
                                 <Link to={`/chat/${chat.id}`} className={`chat-item ${isActive ? 'active' : ''}`}>
@@ -653,7 +672,7 @@ export default function ChatsList({ onLogout }: ChatsListProps) {
                                         </div>
                                     </div>
                                 </Link>
-                                {isOwner && (
+                                {canManage && (
 									<div className="chat-actions" onClick={(e) => e.stopPropagation()}>
 										<button type="button" title="Редактировать чат" onClick={() => handleStartEdit(chat)}>✎</button>
 									</div>

@@ -19,7 +19,7 @@ type ChatSidebarProps = {
     participants: Participant[]
     onlineUsers: Set<string>
     userAvatarUrls: Record<string, string>
-    isOwner: boolean
+    canManage: boolean
     onAddParticipant: (contactId: string) => Promise<boolean>
     onRemoveParticipant: (participant: Participant) => void
     onLeaveChat: () => void
@@ -36,7 +36,7 @@ export default function ChatSidebar({
     participants,
     onlineUsers,
     userAvatarUrls,
-    isOwner,
+    canManage,
     onAddParticipant,
     onRemoveParticipant,
     onLeaveChat,
@@ -233,7 +233,7 @@ export default function ChatSidebar({
                                         )}
                                     </div>
                                 </div>
-                                {isOwner && !isCurrent && userId && (
+                                {canManage && !isCurrent && userId && (
                                     <button
                                         type="button"
                                         className="participant-remove"
@@ -251,7 +251,7 @@ export default function ChatSidebar({
                 </div>
             </div>
 
-            {isOwner && (
+            {canManage && (
                 <section className="sidebar-section add-participant-section" aria-labelledby="add-participant-title">
                     <div className="add-participant-heading">
                         <button
