@@ -528,17 +528,8 @@ class ChatParticipantService:
 					)
 
 					raise AccessDeniedException("Participant can't mute Admin or Owner of the chat")
-
-				normalized_until = (
-					muted_until.replace(tzinfo=timezone.utc)
-					if muted_until.tzinfo is None
-					else muted_until.astimezone(timezone.utc)
-				)
-
-				if normalized_until <= datetime.now(timezone.utc):
-					raise BadRequestException("Muted until must be in the future")
 				
-				participant.muted_until = normalized_until
+				participant.muted_until = muted_until
 				participant.updated_at = datetime.now(timezone.utc)
 				await uow.commit()
 
@@ -564,7 +555,7 @@ class ChatParticipantService:
 			chat_id,
 			current_user_id,
 			participant_id,
-			normalized_until.isoformat()
+			muted_until.isoformat()
 		)
 
 		return {"detail": "Successfully muted participant in chat"}
@@ -581,19 +572,10 @@ class ChatParticipantService:
 
 		try:
 			async with self.uow_factory() as uow:
-				normalized_until = (
-					muted_until.replace(tzinfo=timezone.utc)
-					if muted_until.tzinfo is None
-					else muted_until.astimezone(timezone.utc)
-				)
-
-				if normalized_until <= datetime.now(timezone.utc):
-					raise BadRequestException("Muted until must be in the future")
-				
 				participants = await uow.chat_participants.get_all_members_in_chat(chat_id)
 
 				for participant in participants:
-					participant.muted_until = normalized_until
+					participant.muted_until = muted_until
 					participant.updated_at = datetime.now(timezone.utc)
 
 				await uow.commit()
@@ -619,7 +601,7 @@ class ChatParticipantService:
 			"All member participant successfully muted in chat, chat id: %s, user id: %s, muted until",
 			chat_id,
 			current_user_id,
-			normalized_until.isoformat()
+			muted_until.isoformat()
 		)
 
 		return {"detail": "Successfully muted participant in chat"}
