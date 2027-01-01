@@ -3,9 +3,11 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
     addParticipant,
     getChat,
+    getChatAvatar,
     getParticipants,
     leaveChat,
     removeParticipant,
+    updateChat,
 } from '../api/chats'
 import type { ChatResponse } from '../api/chats'
 import { getUserAvatar, getUserProfile } from '../api/users'
@@ -47,6 +49,13 @@ export default function ChatDetails() {
     const [onlineUsers, setOnlineUsers] = useState<Set<string>>(new Set())
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const [isEditingChat, setIsEditingChat] = useState(false)
+    const [editingTitle, setEditingTitle] = useState('')
+    const [editingDescription, setEditingDescription] = useState('')
+    const [editingAvatar, setEditingAvatar] = useState<File | null>(null)
+    const [editingAvatarPreview, setEditingAvatarPreview] = useState<string | null>(null)
+    const [loadingEditingAvatar, setLoadingEditingAvatar] = useState(false)
+    const [savingChat, setSavingChat] = useState(false)
 
     const isGroupChat = chat?.is_group === true
     const currentParticipant = participants.find(
@@ -57,6 +66,7 @@ export default function ChatDetails() {
     const canManageChat =
         currentParticipant?.role === 'owner' ||
         currentParticipant?.role === 'admin'
+    const isChatOwner = currentParticipant?.role === 'owner'
     const privateParticipant = !isGroupChat
         ? participants.find(
               participant =>
@@ -250,6 +260,109 @@ export default function ChatDetails() {
         navigate(userId === currentUserId ? '/profile' : `/profile/${userId}`)
     }
 
+    const handleStartChatEdit = () => {
+        setEditingTitle(chat?.title || '')
+        setEditingDescription(chat?.description || '')
+        setEditingAvatar(null)
+        setEditingAvatarPreview(null)
+        setIsEditingChat(true)
+    }
+
+    useEffect(() => {
+        if (!isEditingChat || !isChatOwner || !isGroupChat) return
+
+        let cancelled = false
+        setLoadingEditingAvatar(true)
+        void getChatAvatar(chatId)
+            .then(url => {
+                if (cancelled) {
+                    URL.revokeObjectURL(url)
+                    return
+                }
+                setEditingAvatarPreview(url)
+            })
+            .catch(() => {
+                if (!cancelled) setEditingAvatarPreview(null)
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingEditingAvatar(false)
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [chatId, isChatOwner, isEditingChat, isGroupChat])
+
+    useEffect(
+        () => () => {
+            if (editingAvatarPreview?.startsWith('blob:')) {
+                URL.revokeObjectURL(editingAvatarPreview)
+            }
+        },
+        [editingAvatarPreview]
+    )
+
+    const handleEditingAvatarChange = (
+        event: React.ChangeEvent<HTMLInputElement>
+    ) => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (!file) return
+        if (!file.type.startsWith('image/')) {
+            setError('Можно выбрать только изображение')
+            return
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            setError('Размер изображения не должен превышать 5 МБ')
+            return
+        }
+        if (editingAvatarPreview?.startsWith('blob:')) {
+            URL.revokeObjectURL(editingAvatarPreview)
+        }
+        setEditingAvatar(file)
+        setEditingAvatarPreview(URL.createObjectURL(file))
+        setError(null)
+    }
+
+    const handleCancelChatEdit = () => {
+        if (editingAvatarPreview?.startsWith('blob:')) {
+            URL.revokeObjectURL(editingAvatarPreview)
+        }
+        setEditingAvatar(null)
+        setEditingAvatarPreview(null)
+        setIsEditingChat(false)
+    }
+
+    const handleSaveChat = async (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault()
+        const title = editingTitle.trim()
+        if (!title) {
+            setError('Название группы не может быть пустым')
+            return
+        }
+
+        try {
+            setSavingChat(true)
+            setError(null)
+            const updatedChat = await updateChat(chatId, {
+                title,
+                description: editingDescription.trim(),
+                file: editingAvatar,
+            })
+            setChat(updatedChat)
+            if (editingAvatarPreview?.startsWith('blob:')) {
+                URL.revokeObjectURL(editingAvatarPreview)
+            }
+            setEditingAvatar(null)
+            setEditingAvatarPreview(null)
+            setIsEditingChat(false)
+        } catch (cause) {
+            setError(getErrorMessage(cause))
+        } finally {
+            setSavingChat(false)
+        }
+    }
+
     if (!chatId) {
         return (
             <div className="chat-details-page">
@@ -288,9 +401,76 @@ export default function ChatDetails() {
                         <h1>{isGroupChat ? chat.title || 'Группа' : privateName}</h1>
                         <p>{isGroupChat ? `${participants.length} участников` : 'Личный чат'}</p>
                     </div>
+                    {isChatOwner && isGroupChat && !isEditingChat && (
+                        <button
+                            type="button"
+                            className="chat-details-edit-button"
+                            onClick={handleStartChatEdit}
+                        >
+                            Редактировать
+                        </button>
+                    )}
                 </header>
 
                 {error && <div className="profile-error" role="alert">{error}</div>}
+
+                {isChatOwner && isGroupChat && isEditingChat && (
+                    <form className="chat-details-edit-form" onSubmit={handleSaveChat}>
+                        <div className="chat-details-edit-avatar">
+                            <div className="chat-details-edit-avatar-preview">
+                                {editingAvatarPreview ? (
+                                    <img src={editingAvatarPreview} alt="Фото группы" />
+                                ) : loadingEditingAvatar ? (
+                                    <span>Загрузка…</span>
+                                ) : (
+                                    <span>{(chat.title || 'Г').charAt(0).toUpperCase()}</span>
+                                )}
+                            </div>
+                            <label className="chat-details-edit-avatar-button">
+                                Изменить фото
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleEditingAvatarChange}
+                                    disabled={savingChat}
+                                />
+                            </label>
+                            <span>До 5 МБ</span>
+                        </div>
+                        <div className="chat-details-edit-fields">
+                            <label>
+                                Название
+                                <input
+                                    value={editingTitle}
+                                    onChange={event => setEditingTitle(event.target.value)}
+                                    disabled={savingChat}
+                                    autoFocus
+                                />
+                            </label>
+                            <label>
+                                Описание
+                                <textarea
+                                    value={editingDescription}
+                                    onChange={event => setEditingDescription(event.target.value)}
+                                    disabled={savingChat}
+                                    rows={3}
+                                />
+                            </label>
+                        </div>
+                        <div className="chat-details-edit-actions">
+                            <button type="submit" disabled={savingChat}>
+                                {savingChat ? 'Сохранение…' : 'Сохранить'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleCancelChatEdit}
+                                disabled={savingChat}
+                            >
+                                Отмена
+                            </button>
+                        </div>
+                    </form>
+                )}
 
                 {isGroupChat && (
                     <section className="chat-details-description" aria-label="Описание чата">
