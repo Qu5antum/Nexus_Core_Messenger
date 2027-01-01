@@ -240,7 +240,7 @@ class ChatParticipantRepository(BaseRepository):
 			.where(
 				self.model.user_id == user_id,
 				self.model.chat_id == chat_id,
-				self.model.role.in_(ChatRole.OWNER, ChatRole.ADMIN)
+				self.model.role.in_([ChatRole.OWNER, ChatRole.ADMIN])
 			)
 			.limit(1)
 		)
