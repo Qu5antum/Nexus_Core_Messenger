@@ -354,6 +354,84 @@ async def test_get_participants_chat_returns_and_caches_empty_list() -> None:
 
 
 @pytest.mark.asyncio
+async def test_hide_chat_hides_participant_commits_and_invalidates_caches() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(is_hidden=False, updated_at=None)
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+
+    result = await service.hide_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "Chat successfully hided"}
+    assert participant.is_hidden is True
+    assert participant.updated_at is not None
+    assert participant.updated_at.tzinfo is not None
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+    uow.commit.assert_awaited_once_with()
+    assert redis.delete.await_args_list == [
+        call(f"chats:{current_user_id}"),
+        call(f"chat:{chat_id}:user:{current_user_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_hide_chat_does_nothing_when_chat_is_already_hidden() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(is_hidden=True, updated_at=None)
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+
+    result = await service.hide_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "Chat successfully hided"}
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+    assert participant.updated_at is None
+
+
+@pytest.mark.asyncio
+async def test_hide_chat_rejects_user_without_chat_participant() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
+
+    with pytest.raises(
+        AccessDeniedException,
+        match="User not participant in chat or chat is hidden",
+    ):
+        await service.hide_chat(chat_id, current_user_id)
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_hide_chat_wraps_database_error_without_invalidating_caches() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(is_hidden=False, updated_at=None)
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with pytest.raises(DatabaseException, match="Database error, while hidding chat"):
+        await service.hide_chat(chat_id, current_user_id)
+
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_remove_participant_from_chat_deletes_member_invalidates_caches_and_publishes_event() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
