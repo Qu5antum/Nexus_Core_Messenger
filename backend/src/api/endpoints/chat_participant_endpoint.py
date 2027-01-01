@@ -181,7 +181,7 @@ async def transfer_chat_ownership(
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service),
 ):
-    return await chat_participant_service.set_role_owner_to_participant(
+    return await chat_participant_service.transfer_ownership_to_participant(
         chat_id=chat_id,
         current_user_id=user.id,
         participant_id=participant_id,

@@ -679,7 +679,7 @@ class ChatParticipantService:
 
 		return {"detail": "Successfully seted role for participant in chat"}
 
-	async def set_role_owner_to_participant(self, chat_id: UUID, current_user_id: UUID, participant_id: UUID, password: str) -> dict[str, str]:
+	async def transfer_ownership_to_participant(self, chat_id: UUID, current_user_id: UUID, participant_id: UUID, password: str) -> dict[str, str]:
 		chat = await self.helper.get_chat_or_404(chat_id)
 								
 		if not chat.is_group:

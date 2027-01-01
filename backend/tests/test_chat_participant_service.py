@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 import pytest
@@ -30,6 +30,7 @@ def make_chat_participant_service() -> tuple[
     uow.__aexit__ = AsyncMock(return_value=False)
 
     uow.users = MagicMock()
+    uow.users.get = AsyncMock()
     uow.users.get_user_by_phone_number = AsyncMock()
     uow.user_contacts = MagicMock()
     uow.user_contacts.get_user_id_by_contact_id = AsyncMock()
@@ -37,6 +38,7 @@ def make_chat_participant_service() -> tuple[
     uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
     uow.chat_participants.get_participant_by_id_chat_id = AsyncMock()
     uow.chat_participants.get_participant_by_id_with_left_at_none = AsyncMock()
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id = AsyncMock()
     uow.chat_participants.get_all_members_in_chat = AsyncMock()
     uow.chat_participants.has_other_owner = AsyncMock()
     uow.chat_participants.get_participants = AsyncMock()
@@ -97,6 +99,210 @@ def make_participant_record(chat_id=None, user_id=None) -> SimpleNamespace:
         is_hidden=False,
         user=user,
     )
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_changes_roles_commits_and_invalidates_cache() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    target = make_participant_record(chat_id=chat_id)
+    current_owner = make_participant_record(
+        chat_id=chat_id,
+        user_id=current_user_id,
+    )
+    current_owner.role = ChatRole.OWNER
+    user = SimpleNamespace(id=current_user_id, password="hashed-password")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.return_value = current_owner
+    uow.users.get.return_value = user
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = target
+
+    with patch(
+        "src.services.chat_participant_service.verify_password",
+        return_value=True,
+    ) as verify:
+        result = await service.transfer_ownership_to_participant(
+            chat_id,
+            current_user_id,
+            target.id,
+            "password",
+        )
+
+    assert result == {"detail": "Successfully seted role owner for participant in chat"}
+    assert current_owner.role == ChatRole.ADMIN
+    assert target.role == ChatRole.OWNER
+    verify.assert_called_once_with("password", user.password)
+    uow.commit.assert_awaited_once_with()
+    redis.delete.assert_awaited_once_with(f"participants:{chat_id}")
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_rejects_private_chat() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(id=chat_id, is_group=False)
+    )
+
+    with pytest.raises(BadRequestException, match="Chat is not group"):
+        await service.transfer_ownership_to_participant(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            "password",
+        )
+
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_rejects_user_who_is_not_owner() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.return_value = None
+
+    with pytest.raises(AccessDeniedException, match="Permission denied"):
+        await service.transfer_ownership_to_participant(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            "password",
+        )
+
+    uow.users.get.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_rejects_invalid_password() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    current_owner = make_participant_record(
+        chat_id=chat_id,
+        user_id=current_user_id,
+    )
+    current_owner.role = ChatRole.OWNER
+    user = SimpleNamespace(id=current_user_id, password="hashed-password")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.return_value = current_owner
+    uow.users.get.return_value = user
+
+    with patch(
+        "src.services.chat_participant_service.verify_password",
+        return_value=False,
+    ):
+        with pytest.raises(AccessDeniedException, match="Invalid password"):
+            await service.transfer_ownership_to_participant(
+                chat_id,
+                current_user_id,
+                uuid4(),
+                "wrong-password",
+            )
+
+    uow.chat_participants.get_participant_by_id_with_left_at_none.assert_not_awaited()
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_rejects_missing_target_participant() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    current_owner = make_participant_record(
+        chat_id=chat_id,
+        user_id=current_user_id,
+    )
+    current_owner.role = ChatRole.OWNER
+    user = SimpleNamespace(id=current_user_id, password="hashed-password")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.return_value = current_owner
+    uow.users.get.return_value = user
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = None
+
+    with patch(
+        "src.services.chat_participant_service.verify_password",
+        return_value=True,
+    ):
+        with pytest.raises(NotFoundException, match="User not participant"):
+            await service.transfer_ownership_to_participant(
+                chat_id,
+                current_user_id,
+                uuid4(),
+                "password",
+            )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_rejects_transferring_to_self() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    current_owner = make_participant_record(
+        chat_id=chat_id,
+        user_id=current_user_id,
+    )
+    current_owner.role = ChatRole.OWNER
+    user = SimpleNamespace(id=current_user_id, password="hashed-password")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.return_value = current_owner
+    uow.users.get.return_value = user
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = current_owner
+
+    with patch(
+        "src.services.chat_participant_service.verify_password",
+        return_value=True,
+    ):
+        with pytest.raises(BadRequestException, match="can't set role himself"):
+            await service.transfer_ownership_to_participant(
+                chat_id,
+                current_user_id,
+                current_owner.id,
+                "password",
+            )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transfer_ownership_wraps_database_error() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    target = make_participant_record(chat_id=chat_id)
+    current_owner = make_participant_record(
+        chat_id=chat_id,
+        user_id=current_user_id,
+    )
+    current_owner.role = ChatRole.OWNER
+    user = SimpleNamespace(id=current_user_id, password="hashed-password")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_chat_participant_owner_by_chat_user_id.return_value = current_owner
+    uow.users.get.return_value = user
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = target
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with patch(
+        "src.services.chat_participant_service.verify_password",
+        return_value=True,
+    ):
+        with pytest.raises(DatabaseException, match="Database error, while seting role"):
+            await service.transfer_ownership_to_participant(
+                chat_id,
+                current_user_id,
+                target.id,
+                "password",
+            )
+
+    redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
