@@ -30,6 +30,17 @@ function getContactName(contact: UserContact): string {
     return contact.alias?.trim() || contact.contact_user.username
 }
 
+function getParticipantRoleLabel(role: Participant['role']): string {
+    switch (role) {
+        case 'owner':
+            return 'Владелец'
+        case 'admin':
+            return 'Администратор'
+        default:
+            return 'Участник'
+    }
+}
+
 export default function ChatSidebar({
     chatId,
     currentUserId,
@@ -222,6 +233,9 @@ export default function ChatSidebar({
                                     </div>
                                     <div className="participant-details">
                                         <span className="participant-name">{name}</span>
+                                        <span className={`participant-role role-${participant.role}`}>
+                                            {getParticipantRoleLabel(participant.role)}
+                                        </span>
                                         {isCurrent ? (
                                             <span className="participant-current">Вы</span>
                                         ) : isOnline ? (
