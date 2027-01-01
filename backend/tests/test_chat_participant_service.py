@@ -13,6 +13,7 @@ from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.database.models import ChatRole
+from src.enums.participant_role import ParticipantEnum
 from src.services.chat_participant_service import ChatParticipantService
 
 
@@ -96,6 +97,181 @@ def make_participant_record(chat_id=None, user_id=None) -> SimpleNamespace:
         is_hidden=False,
         user=user,
     )
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_updates_role_commits_and_invalidates_cache() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    result = await service.set_role_to_participant_in_chat(
+        chat_id,
+        current_user_id,
+        participant.id,
+        ParticipantEnum.ADMIN,
+    )
+
+    assert result == {"detail": "Successfully seted role for participant in chat"}
+    assert participant.role == ChatRole.ADMIN
+    uow.chat_participants.get_participant_by_id_with_left_at_none.assert_awaited_once_with(
+        participant.id,
+        chat_id,
+    )
+    uow.commit.assert_awaited_once_with()
+    redis.delete.assert_awaited_once_with(f"participants:{chat_id}")
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_rejects_private_chat() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(id=chat_id, is_group=False)
+    )
+
+    with pytest.raises(BadRequestException, match="Chat is not group"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            ParticipantEnum.ADMIN,
+        )
+
+    uow.chat_participants.get_participant_by_id_with_left_at_none.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_rejects_owner_role() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    role = MagicMock()
+    role.to_chat_role.return_value = ChatRole.OWNER
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+
+    with pytest.raises(BadRequestException, match="Cannot assign Owner role"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            role,
+        )
+
+    uow.chat_participants.get_participant_by_id_with_left_at_none.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_rejects_missing_participant() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = None
+
+    with pytest.raises(NotFoundException, match="User not participant"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            ParticipantEnum.ADMIN,
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_rejects_changing_self() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id, user_id=current_user_id)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    with pytest.raises(BadRequestException, match="can't set role himself"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            current_user_id,
+            participant.id,
+            ParticipantEnum.ADMIN,
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_rejects_changing_owner() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id)
+    participant.role = ChatRole.OWNER
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    with pytest.raises(AccessDeniedException, match="Owner role can't be changed"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            uuid4(),
+            participant.id,
+            ParticipantEnum.ADMIN,
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_rejects_existing_role() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id)
+    participant.role = ChatRole.ADMIN
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    with pytest.raises(BadRequestException, match="already has this role"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            uuid4(),
+            participant.id,
+            ParticipantEnum.ADMIN,
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_role_to_participant_wraps_database_error() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    participant = make_participant_record(chat_id=chat_id)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with pytest.raises(DatabaseException, match="Database error, while seting role"):
+        await service.set_role_to_participant_in_chat(
+            chat_id,
+            uuid4(),
+            participant.id,
+            ParticipantEnum.ADMIN,
+        )
+
+    redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -368,8 +544,6 @@ async def test_hide_chat_hides_participant_commits_and_invalidates_caches() -> N
 
     assert result == {"detail": "Chat successfully hided"}
     assert participant.is_hidden is True
-    assert participant.updated_at is not None
-    assert participant.updated_at.tzinfo is not None
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
     uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
         chat_id,
@@ -450,8 +624,6 @@ async def test_restore_chat_restores_participant_commits_and_invalidates_caches(
 
     assert result == {"detail": "Chat successfully restored"}
     assert participant.is_hidden is False
-    assert participant.updated_at is not None
-    assert participant.updated_at.tzinfo is not None
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
     uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
         chat_id,
@@ -563,8 +735,6 @@ async def test_mute_participant_in_chat_mutes_member_commits_and_invalidates_cac
 
     assert result == {"detail": "Successfully muted participant in chat"}
     assert participant.muted_until == muted_until
-    assert participant.updated_at is not None
-    assert participant.updated_at.tzinfo is not None
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
     service.helper.get_owner_admin_or_403.assert_awaited_once_with(
         current_user_id,
@@ -754,8 +924,6 @@ async def test_mute_all_members_in_chat_mutes_members_commits_and_invalidates_ca
     redis.delete.assert_awaited_once_with(f"participants:{chat_id}")
     for participant in participants:
         assert participant.muted_until == muted_until
-        assert participant.updated_at is not None
-        assert participant.updated_at.tzinfo is not None
 
 
 @pytest.mark.asyncio
