@@ -12,6 +12,7 @@ from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.api.schemas.chat_schema import ChatParticipantResponse
+from src.database.models import ChatRole
 from src.services.chat_participant_service import ChatParticipantService
 
 
@@ -33,10 +34,17 @@ def make_chat_participant_service() -> tuple[
     uow.user_contacts.get_user_id_by_contact_id = AsyncMock()
     uow.chat_participants = MagicMock()
     uow.chat_participants.check_is_participant_in_chat = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
+    uow.chat_participants.get_participant_by_id_chat_id = AsyncMock()
+    uow.chat_participants.has_other_owner = AsyncMock()
     uow.chat_participants.get_participants = AsyncMock()
     uow.chat_participants.search_participants_in_chat = AsyncMock()
     uow.chat_participants.create = AsyncMock()
     uow.chat_participants.delete = AsyncMock()
+    uow.session = MagicMock()
+    uow.session.flush = AsyncMock()
+    uow.flush = AsyncMock()
+    uow.commit = AsyncMock()
 
     uow_factory = MagicMock(return_value=uow)
     service = ChatParticipantService(
@@ -80,6 +88,11 @@ def make_participant_record(chat_id=None, user_id=None) -> SimpleNamespace:
         user_id=user_id,
         joined_at=created_at,
         last_read_at=None,
+        alias=None,
+        role=ChatRole.MEMBER,
+        muted_until=None,
+        left_at=None,
+        is_hidden=False,
         user=user,
     )
 
@@ -89,21 +102,28 @@ async def test_leave_chat_deletes_participant_invalidates_caches_and_publishes_e
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
-    chat = SimpleNamespace(owner_id=uuid4())
-    service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    participant = SimpleNamespace(
+        id=uuid4(),
+        user_id=current_user_id,
+        role=ChatRole.MEMBER,
+        left_at=None,
+        is_hidden=False,
+    )
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
     service.chat_pub.publish_participant_leave_from_chat = AsyncMock()
 
     result = await service.leave_chat(chat_id, current_user_id)
 
-    assert result == {"detail": "User successfully leaved from chat"}
+    assert result == {"detail": "User successfully left the chat"}
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_participant_or_403.assert_awaited_once_with(
-        current_user_id,
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
         chat_id,
+        current_user_id,
     )
-    uow.chat_participants.delete.assert_awaited_once_with(participant)
+    assert participant.left_at is not None
+    assert participant.is_hidden is True
+    assert participant.role == ChatRole.MEMBER
     assert redis.delete.await_args_list == [
         call(f"participants:{chat_id}"),
         call(f"chats:{current_user_id}"),
@@ -120,20 +140,28 @@ async def test_leave_chat_rejects_chat_owner() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
-    service.helper.get_chat_or_404 = AsyncMock(
-        return_value=SimpleNamespace(owner_id=current_user_id)
+    participant = SimpleNamespace(
+        id=uuid4(),
+        user_id=current_user_id,
+        role=ChatRole.OWNER,
+        left_at=None,
+        is_hidden=False,
     )
-    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+    uow.chat_participants.has_other_owner.return_value = False
     service.chat_pub.publish_participant_leave_from_chat = AsyncMock()
 
     with pytest.raises(
         BadRequestException,
-        match="Owner can't leave chat, make owner another user or delete chat",
+        match="Owner can't leave chat",
     ):
         await service.leave_chat(chat_id, current_user_id)
 
-    uow.chat_participants.delete.assert_not_awaited()
+    uow.chat_participants.has_other_owner.assert_awaited_once_with(
+        chat_id=chat_id,
+        exclude_user_id=current_user_id,
+    )
     redis.delete.assert_not_awaited()
     service.chat_pub.publish_participant_leave_from_chat.assert_not_awaited()
 
@@ -143,17 +171,16 @@ async def test_leave_chat_rejects_user_who_is_not_a_participant() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    service.helper.get_chat_or_404 = AsyncMock(
-        return_value=SimpleNamespace(owner_id=uuid4())
-    )
-    service.helper.get_participant_or_403 = AsyncMock(
-        side_effect=AccessDeniedException("User not participant in chat")
-    )
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
 
-    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+    with pytest.raises(NotFoundException, match="Participant not found"):
         await service.leave_chat(chat_id, current_user_id)
 
-    uow.chat_participants.delete.assert_not_awaited()
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
     redis.delete.assert_not_awaited()
 
 
@@ -162,15 +189,19 @@ async def test_leave_chat_wraps_database_error_without_invalidating_caches_or_pu
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
-    service.helper.get_chat_or_404 = AsyncMock(
-        return_value=SimpleNamespace(owner_id=uuid4())
+    participant = SimpleNamespace(
+        id=uuid4(),
+        user_id=current_user_id,
+        role=ChatRole.MEMBER,
+        left_at=None,
+        is_hidden=False,
     )
-    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
-    uow.chat_participants.delete.side_effect = SQLAlchemyError("delete failed")
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+    uow.flush.side_effect = SQLAlchemyError("flush failed")
     service.chat_pub.publish_participant_leave_from_chat = AsyncMock()
 
-    with pytest.raises(DatabaseException, match="Database error, pariticpant not removed"):
+    with pytest.raises(DatabaseException, match="Database error, participant not removed"):
         await service.leave_chat(chat_id, current_user_id)
 
     redis.delete.assert_not_awaited()
@@ -182,19 +213,23 @@ async def test_leave_chat_succeeds_when_event_publishing_fails() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
-    participant = SimpleNamespace(id=uuid4(), user_id=current_user_id)
-    service.helper.get_chat_or_404 = AsyncMock(
-        return_value=SimpleNamespace(owner_id=uuid4())
+    participant = SimpleNamespace(
+        id=uuid4(),
+        user_id=current_user_id,
+        role=ChatRole.MEMBER,
+        left_at=None,
+        is_hidden=False,
     )
-    service.helper.get_participant_or_403 = AsyncMock(return_value=participant)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
     service.chat_pub.publish_participant_leave_from_chat = AsyncMock(
         side_effect=RuntimeError("Redis unavailable")
     )
 
     result = await service.leave_chat(chat_id, current_user_id)
 
-    assert result == {"detail": "User successfully leaved from chat"}
-    uow.chat_participants.delete.assert_awaited_once_with(participant)
+    assert result == {"detail": "User successfully left the chat"}
+    assert participant.left_at is not None
     assert redis.delete.await_count == 3
     service.chat_pub.publish_participant_leave_from_chat.assert_awaited_once_with(
         chat_id,
@@ -326,11 +361,17 @@ async def test_remove_participant_from_chat_deletes_member_invalidates_caches_an
     current_user_id = uuid4()
     removed_user_id = uuid4()
     participant_id = uuid4()
-    participant = SimpleNamespace(id=participant_id, user_id=removed_user_id)
+    participant = SimpleNamespace(
+        id=participant_id,
+        user_id=removed_user_id,
+        role=ChatRole.MEMBER,
+        left_at=None,
+    )
     service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
-    service.helper.get_owner_or_403 = AsyncMock()
-    service.helper.get_participant_or_404 = AsyncMock(return_value=participant)
-    service.helper.get_participant_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock(
+        return_value=SimpleNamespace(id=uuid4())
+    )
+    uow.chat_participants.get_participant_by_id_chat_id.return_value = participant
     service.chat_pub.publish_participant_remove_from_the_chat = AsyncMock()
 
     result = await service.remove_participant_from_chat(
@@ -341,16 +382,16 @@ async def test_remove_participant_from_chat_deletes_member_invalidates_caches_an
 
     assert result == {"detail": "User removed from the chat"}
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_owner_or_403.assert_awaited_once_with(
+    service.helper.get_owner_admin_or_403.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
-    service.helper.get_participant_or_404.assert_awaited_once_with(participant_id)
-    service.helper.get_participant_or_403.assert_awaited_once_with(
-        removed_user_id,
+    uow.chat_participants.get_participant_by_id_chat_id.assert_awaited_once_with(
         chat_id,
+        participant_id,
     )
-    uow.chat_participants.delete.assert_awaited_once_with(participant)
+    assert participant.left_at is not None
+    assert participant.role == ChatRole.MEMBER
     assert redis.delete.await_args_list == [
         call(f"participants:{chat_id}"),
         call(f"chats:{removed_user_id}"),
@@ -369,54 +410,52 @@ async def test_remove_participant_from_chat_rejects_private_chat() -> None:
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=SimpleNamespace(id=chat_id, is_group=False)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
 
     with pytest.raises(
         BadRequestException,
-        match="Chat is not group, you can't add participant",
+        match="Chat is not group, you can't remove participant",
     ):
         await service.remove_participant_from_chat(chat_id, uuid4(), uuid4())
 
-    service.helper.get_owner_or_403.assert_not_awaited()
+    service.helper.get_owner_admin_or_403.assert_not_awaited()
     service.uow_factory.assert_not_called()
     redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_remove_participant_from_chat_requires_owner_permission() -> None:
-    service, redis, _, _ = make_chat_participant_service()
+    service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock(
+    service.helper.get_owner_admin_or_403 = AsyncMock(
         side_effect=AccessDeniedException("Permission denied")
     )
-    service.helper.get_participant_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_chat_id = AsyncMock()
 
     with pytest.raises(AccessDeniedException, match="Permission denied"):
         await service.remove_participant_from_chat(chat_id, uuid4(), current_user_id)
 
-    service.helper.get_participant_or_404.assert_not_awaited()
+    uow.chat_participants.get_participant_by_id_chat_id.assert_not_awaited()
     service.uow_factory.assert_not_called()
     redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_remove_participant_from_chat_raises_when_participant_does_not_exist() -> None:
-    service, redis, _, _ = make_chat_participant_service()
+    service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
     current_user_id = uuid4()
     participant_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
-    service.helper.get_participant_or_404 = AsyncMock(
-        side_effect=NotFoundException("Participant not found")
-    )
-    service.helper.get_participant_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_chat_id = AsyncMock()
+    uow.chat_participants.get_participant_by_id_chat_id.return_value = None
 
     with pytest.raises(NotFoundException, match="Participant not found"):
         await service.remove_participant_from_chat(
@@ -425,8 +464,11 @@ async def test_remove_participant_from_chat_raises_when_participant_does_not_exi
             current_user_id,
         )
 
-    service.helper.get_participant_or_403.assert_not_awaited()
-    service.uow_factory.assert_not_called()
+    uow.chat_participants.get_participant_by_id_chat_id.assert_awaited_once_with(
+        chat_id,
+        participant_id,
+    )
+    service.uow_factory.assert_called_once_with()
     redis.delete.assert_not_awaited()
 
 
@@ -436,25 +478,26 @@ async def test_remove_participant_from_chat_rejects_target_not_in_this_chat() ->
     chat_id = uuid4()
     current_user_id = uuid4()
     participant_id = uuid4()
-    participant = SimpleNamespace(id=participant_id, user_id=uuid4())
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
-    service.helper.get_participant_or_404 = AsyncMock(return_value=participant)
-    service.helper.get_participant_or_403 = AsyncMock(
-        side_effect=AccessDeniedException("User not participant in chat")
+    service.helper.get_owner_admin_or_403 = AsyncMock(
+        return_value=SimpleNamespace(id=uuid4())
     )
+    uow.chat_participants.get_participant_by_id_chat_id.return_value = None
 
-    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+    with pytest.raises(NotFoundException, match="Participant not found"):
         await service.remove_participant_from_chat(
             chat_id,
             participant_id,
             current_user_id,
         )
 
-    uow.chat_participants.delete.assert_not_awaited()
-    service.uow_factory.assert_not_called()
+    uow.chat_participants.get_participant_by_id_chat_id.assert_awaited_once_with(
+        chat_id,
+        participant_id,
+    )
+    uow.flush.assert_not_awaited()
     redis.delete.assert_not_awaited()
 
 
@@ -465,14 +508,18 @@ async def test_remove_participant_from_chat_wraps_database_error_without_cache_o
     current_user_id = uuid4()
     removed_user_id = uuid4()
     participant_id = uuid4()
-    participant = SimpleNamespace(id=participant_id, user_id=removed_user_id)
+    participant = SimpleNamespace(
+        id=participant_id,
+        user_id=removed_user_id,
+        role=ChatRole.MEMBER,
+        left_at=None,
+    )
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
-    service.helper.get_participant_or_404 = AsyncMock(return_value=participant)
-    service.helper.get_participant_or_403 = AsyncMock()
-    uow.chat_participants.delete.side_effect = SQLAlchemyError("delete failed")
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_chat_id.return_value = participant
+    uow.flush.side_effect = SQLAlchemyError("flush failed")
     service.chat_pub.publish_participant_remove_from_the_chat = AsyncMock()
 
     with pytest.raises(
@@ -496,13 +543,17 @@ async def test_remove_participant_from_chat_succeeds_if_event_publishing_fails()
     current_user_id = uuid4()
     removed_user_id = uuid4()
     participant_id = uuid4()
-    participant = SimpleNamespace(id=participant_id, user_id=removed_user_id)
+    participant = SimpleNamespace(
+        id=participant_id,
+        user_id=removed_user_id,
+        role=ChatRole.MEMBER,
+        left_at=None,
+    )
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
-    service.helper.get_participant_or_404 = AsyncMock(return_value=participant)
-    service.helper.get_participant_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_chat_id.return_value = participant
     service.chat_pub.publish_participant_remove_from_the_chat = AsyncMock(
         side_effect=RuntimeError("Redis unavailable")
     )
@@ -514,7 +565,7 @@ async def test_remove_participant_from_chat_succeeds_if_event_publishing_fails()
     )
 
     assert result == {"detail": "User removed from the chat"}
-    uow.chat_participants.delete.assert_awaited_once_with(participant)
+    assert participant.left_at is not None
     service.chat_pub.publish_participant_remove_from_the_chat.assert_awaited_once_with(
         chat_id,
         removed_user_id,
@@ -530,7 +581,7 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
     contact_id = uuid4()
     user = make_user()
     service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = False
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock()
@@ -543,7 +594,7 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
 
     assert result == {"detail": "New participant added to the chat"}
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_owner_or_403.assert_awaited_once_with(
+    service.helper.get_owner_admin_or_403.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
@@ -578,7 +629,7 @@ async def test_add_participant_to_group_chat_rejects_private_chat() -> None:
     contact_id = uuid4()
     private_chat = SimpleNamespace(id=chat_id, is_group=False)
     service.helper.get_chat_or_404 = AsyncMock(return_value=private_chat)
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
 
     with pytest.raises(
         BadRequestException,
@@ -590,7 +641,7 @@ async def test_add_participant_to_group_chat_rejects_private_chat() -> None:
             current_user_id,
         )
 
-    service.helper.get_owner_or_403.assert_not_awaited()
+    service.helper.get_owner_admin_or_403.assert_not_awaited()
     service.uow_factory.assert_not_called()
     redis.delete.assert_not_awaited()
 
@@ -604,7 +655,7 @@ async def test_add_participant_to_group_chat_requires_owner_permission() -> None
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock(
+    service.helper.get_owner_admin_or_403 = AsyncMock(
         side_effect=AccessDeniedException("Permission denied")
     )
 
@@ -628,7 +679,7 @@ async def test_add_participant_to_group_chat_raises_when_contact_is_unknown() ->
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = None
 
     with pytest.raises(NotFoundException, match="Contact not found"):
@@ -656,7 +707,7 @@ async def test_add_participant_to_group_chat_rejects_adding_current_user() -> No
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = current_user_id
 
     with pytest.raises(
@@ -684,9 +735,12 @@ async def test_add_participant_to_group_chat_rejects_existing_participant() -> N
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
-    uow.chat_participants.check_is_participant_in_chat.return_value = True
+    uow.chat_participants.check_is_participant_in_chat.return_value = SimpleNamespace(
+        left_at=None,
+        is_hidden=False,
+    )
 
     with pytest.raises(BadRequestException, match="User already in the chat"):
         await service.add_participant_to_group_chat(
@@ -709,7 +763,7 @@ async def test_add_participant_to_group_chat_wraps_database_error() -> None:
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = False
     uow.chat_participants.create.side_effect = SQLAlchemyError("insert failed")
@@ -736,7 +790,7 @@ async def test_add_participant_to_group_chat_succeeds_if_event_publishing_fails(
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
     uow.chat_participants.check_is_participant_in_chat.return_value = False
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock(
