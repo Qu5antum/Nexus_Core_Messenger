@@ -238,11 +238,24 @@ class ChatParticipantRepository(BaseRepository):
 
 	async def get_chat_participant_id_owner_or_admin_by_user_id_chat_id(self, chat_id: UUID, user_id: UUID) -> Optional[ChatParticipant]: 
 		result = await self.session.execute(
-			select(self.model.id)
+			select(self.model)
 			.where(
 				self.model.user_id == user_id,
 				self.model.chat_id == chat_id,
 				self.model.role.in_([ChatRole.OWNER, ChatRole.ADMIN])
+			)
+			.limit(1)
+		)
+
+		return result.scalar_one_or_none()
+
+	async def get_chat_participant_owner_by_chat_user_id(self, chat_id: UUID, user_id: UUID) -> Optional[ChatParticipant]:
+		result = await self.session.execute(
+			select(self.model)
+			.where(
+				self.model.user_id == user_id,
+				self.model.chat_id == chat_id,
+				self.model.role == ChatRole.OWNER
 			)
 			.limit(1)
 		)

@@ -11,6 +11,7 @@ from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.database.models import ChatRole
+from src.enums.participant_role import ParticipantEnum
 from .helper import Helper
 from .file_service import FileService
 from src.redis.redis_service import RedisService
@@ -18,6 +19,7 @@ from src.websocket.connectoin_manager import ConnectionManager
 from src.transactions.unit_of_work import UnitOfWork
 from src.publisher.chat_publisher import ChatPublisher
 from src.core.config import settings
+from src.auth.utils import verify_password
 
 logger = logging.getLogger("chat_participant")
 
@@ -120,7 +122,6 @@ class ChatParticipantService:
 
 					participant.left_at = None
 					participant.is_hidden = False
-					participant.updated_at = datetime.now(timezone.utc)
 					await uow.flush()
 
 				else:
@@ -224,7 +225,6 @@ class ChatParticipantService:
 
 				participant.left_at = datetime.now(timezone.utc)
 				participant.role = ChatRole.MEMBER
-				participant.updated_at = datetime.now(timezone.utc)
 				#participant.is_hidden = True
 
 				await uow.flush()
@@ -335,7 +335,6 @@ class ChatParticipantService:
 						raise BadRequestException("Owner can't leave chat, make another user owner or delete chat")
 
 				participant.left_at = datetime.now(timezone.utc)
-				participant.updated_at = datetime.now(timezone.utc)
 				participant.is_hidden = True
 				participant.role = ChatRole.MEMBER
 
@@ -413,7 +412,6 @@ class ChatParticipantService:
 
 				if not participant.is_hidden:
 					participant.is_hidden = True
-					participant.updated_at = datetime.now(timezone.utc)
 					await uow.commit()
 					change = True
 
@@ -467,7 +465,6 @@ class ChatParticipantService:
 					raise BadRequestException("Chat already restored")
 
 				participant.is_hidden = False
-				participant.updated_at = datetime.now(timezone.utc)
 
 				await uow.commit()
 
@@ -530,7 +527,6 @@ class ChatParticipantService:
 					raise AccessDeniedException("Participant can't mute Admin or Owner of the chat")
 				
 				participant.muted_until = muted_until
-				participant.updated_at = datetime.now(timezone.utc)
 				await uow.commit()
 
 		except (IntegrityError, SQLAlchemyError) as e:
@@ -576,7 +572,6 @@ class ChatParticipantService:
 
 				for participant in participants:
 					participant.muted_until = muted_until
-					participant.updated_at = datetime.now(timezone.utc)
 
 				await uow.commit()
 
@@ -605,4 +600,159 @@ class ChatParticipantService:
 		)
 
 		return {"detail": "Successfully muted participant in chat"}
+
+	async def set_role_to_participant_in_chat(self, chat_id: UUID, current_user_id: UUID, participant_id: UUID, role: ParticipantEnum) -> dict[str, str]:
+		chat = await self.helper.get_chat_or_404(chat_id)
+						
+		if not chat.is_group:
+			logger.warning("Chat is private, not group chat", extra={"chat_id": str(chat_id)})
+
+			raise BadRequestException("Chat is not group, you can't set role")
+
+		await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
+
+		target_role = role.to_chat_role()
+
+		if target_role == ChatRole.OWNER:
+			raise BadRequestException("Cannot assign Owner role via set_role")
+
+		try:
+			async with self.uow_factory() as uow:
+				participant = await uow.chat_participants.get_participant_by_id_with_left_at_none(participant_id, chat_id)
+				
+				if not participant:
+					logger.warning(
+						"User not participant in chat, chat id: %s, participant id: %s",
+						chat_id,
+						participant_id
+					)
+
+					raise NotFoundException("User not participant in chat")
+
+				if participant.user_id == current_user_id:
+					raise BadRequestException("User can't set role himself in chat")
+
+				if participant.role == ChatRole.OWNER:
+					logger.warning(
+						"Participant with Owner role can't be changed, chat id: %s, participant id: %s",
+						chat_id,
+						participant_id
+					)
+
+					raise AccessDeniedException("Participant with Owner role can't be changed")
+
+				if participant.role == target_role:
+					logger.warning(
+						"Participant already has this role, chat id: %s, participant id: %s",
+						chat_id, 
+						participant_id
+					)
+
+					raise BadRequestException("Participant already has this role")
+
+				participant.role = target_role
+
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
+			logger.error(
+				"Database error, while seting role to pariticipant: %s",
+				e,
+				exc_info=True,
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			raise DatabaseException("Database error, while seting role to pariticipant") from e
+
+		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+
+		logger.info(
+			"Chat participant cache key removed from redis cache, chat id: %s",
+			chat_id
+		)
+
+		logger.info(
+			"Participant role seted successfully in chat, chat id: %s, user id: %s",
+			chat_id,
+			current_user_id,
+		)
+
+		return {"detail": "Successfully seted role for participant in chat"}
+
+	async def set_role_owner_to_participant(self, chat_id: UUID, current_user_id: UUID, participant_id: UUID, password: str) -> dict[str, str]:
+		chat = await self.helper.get_chat_or_404(chat_id)
+								
+		if not chat.is_group:
+			logger.warning("Chat is private, not group chat", extra={"chat_id": str(chat_id)})
+
+			raise BadRequestException("Chat is not group, you can't set role")
+
+		try:
+			async with self.uow_factory() as uow:
+				current_owner = await uow.chat_participants.get_chat_participant_owner_by_chat_user_id(chat_id, current_user_id)
+
+				if not current_owner or current_owner.left_at is not None:
+					logger.warning(
+						"Access denied owner not found, chat id: %s, user id: %s",
+						chat_id,
+						current_user_id
+					)
+
+					raise AccessDeniedException("Permission denied")
+
+				user = await uow.users.get(current_user_id)
+
+				if not user or not verify_password(password, user.password):
+					logger.warning(
+						"Invalid password during ownership transfer, chat_id=%s, user_id=%s",
+						chat_id,
+						current_user_id
+					)
+
+					raise AccessDeniedException("Invalid password")
+
+
+				target_participant = await uow.chat_participants.get_participant_by_id_with_left_at_none(participant_id, chat_id)
+
+				if not target_participant:
+					logger.warning(
+						"User not participant in chat, chat id: %s, participant id: %s",
+						chat_id,
+						participant_id
+					)
+
+					raise NotFoundException("User not participant in chat")
+
+				if target_participant.user_id == current_user_id:
+					raise BadRequestException("User can't set role himself in chat")
+
+				current_owner.role = ChatRole.ADMIN
+				target_participant.role = ChatRole.OWNER
+
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
+			logger.error(
+				"Database error, while seting role to pariticipant: %s",
+				e,
+				exc_info=True,
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			raise DatabaseException("Database error, while seting role to pariticipant") from e
+
+		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+
+		logger.info(
+			"Chat participant cache key removed from redis cache, chat id: %s",
+			chat_id
+		)
+
+		logger.info(
+			"Participant role owner seted successfully in chat, chat id: %s, user id: %s",
+			chat_id,
+			current_user_id,
+		)
+
+		return {"detail": "Successfully seted role owner for participant in chat"}
 	

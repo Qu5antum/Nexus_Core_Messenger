@@ -1,13 +1,14 @@
 from fastapi import APIRouter, Depends, Request
 from uuid import UUID
 from typing import Callable
-from datetime import datetime
 
 from src.database.models import User, UserRole
 from src.api.dependencies.require_role_dependency import require_roles
 from src.services.chat_participant_service import ChatParticipantService
 from src.api.schemas.chat_schema import ChatParticipantResponse
 from src.api.schemas.mute_participant_schema import MuteParticipantRequest
+from src.enums.participant_role import SetParticipantRoleRequest
+from src.api.schemas.transfer_ownership_schema import TransferOwnershipRequest
 from src.redis.redis_service import RedisService
 from .websocket_endpoint import manager
 from src.redis.rate_limiter import RateLimiter
@@ -114,7 +115,7 @@ async def hide_chat(
     )
 
 
-@chat_participant_route.patch("chat/{chat_id}/restore", dependencies=[Depends(limit_chat_participant)], status_code=200)
+@chat_participant_route.patch("/chat/{chat_id}/restore", dependencies=[Depends(limit_chat_participant)], status_code=200)
 async def restore_chat(
     chat_id: UUID,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
@@ -126,7 +127,7 @@ async def restore_chat(
     )
 
 
-@chat_participant_route.patch("chat/{chat_id}/paticipant/{paricipant_id}/mute", dependencies=[Depends(limit_chat_participant)], status_code=200)
+@chat_participant_route.patch("/chat/{chat_id}/paticipant/{paricipant_id}/mute", dependencies=[Depends(limit_chat_participant)], status_code=200)
 async def mute_participant(
     chat_id: UUID,
     participant_id: UUID,
@@ -142,7 +143,7 @@ async def mute_participant(
     )
 
 
-@chat_participant_route.patch("chat/{chat_id}/mutes_members", dependencies=[Depends(limit_chat_participant)], status_code=200)
+@chat_participant_route.patch("/chat/{chat_id}/mutes_members", dependencies=[Depends(limit_chat_participant)], status_code=200)
 async def mute_all_members(
     chat_id: UUID,
     payload: MuteParticipantRequest,
@@ -153,4 +154,36 @@ async def mute_all_members(
         chat_id=chat_id,
         muted_until=payload.muted_until,
         current_user_id=user.id
+    )
+
+
+@chat_participant_route.patch("/chat/{chat_id}/participant/{participant_id}/role", dependencies=[Depends(limit_chat_participant)], status_code=200)
+async def set_role_in_chat(
+    chat_id: UUID,
+    participant_id: UUID,
+    role_request: SetParticipantRoleRequest,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
+):
+    return await chat_participant_service.set_role_to_participant_in_chat(
+        chat_id=chat_id,
+        current_user_id=user.id,
+        participant_id=participant_id,
+        role=role_request.role
+    )
+
+
+@chat_participant_route.post("/chat/{chat_id}/participant/{participant_id}/transfer-ownership", dependencies=[Depends(limit_chat_participant)], status_code=200)
+async def transfer_chat_ownership(
+    chat_id: UUID,
+    participant_id: UUID,
+    payload: TransferOwnershipRequest,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service),
+):
+    return await chat_participant_service.set_role_owner_to_participant(
+        chat_id=chat_id,
+        current_user_id=user.id,
+        participant_id=participant_id,
+        password=payload.password,
     )
