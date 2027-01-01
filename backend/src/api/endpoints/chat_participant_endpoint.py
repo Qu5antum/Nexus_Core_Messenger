@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from uuid import UUID
 from typing import Callable
+from datetime import datetime
 
 from src.database.models import User, UserRole
 from src.api.dependencies.require_role_dependency import require_roles
@@ -97,4 +98,58 @@ async def leave_chat(
     return await chat_participant_service.leave_chat(
         chat_id,
         user.id
+    )
+
+
+@chat_participant_route.patch("/chat/{chat_id}/hide", dependencies=[Depends(limit_chat_participant)], status_code=200)
+async def hide_chat(
+    chat_id: UUID,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
+):
+    return await chat_participant_service.hide_chat(
+        chat_id=chat_id,
+        current_user_id=user.id
+    )
+
+
+@chat_participant_route.patch("chat/{chat_id}/restore", dependencies=[Depends(limit_chat_participant)], status_code=200)
+async def restore_chat(
+    chat_id: UUID,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
+):
+    return await chat_participant_service.restore_chat(
+        chat_id=chat_id,
+        current_user_id=user.id
+    )
+
+
+@chat_participant_route.patch("chat/{chat_id}/paticipant/{paricipant_id}/mute", dependencies=[Depends(limit_chat_participant)], status_code=200)
+async def mute_participant(
+    chat_id: UUID,
+    participant_id: UUID,
+    muted_until: datetime,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
+):
+    return await chat_participant_service.mute_participant_in_chat(
+        chat_id=chat_id,
+        current_user_id=user.id,
+        participant_id=participant_id,
+        muted_until=muted_until
+    )
+
+
+@chat_participant_route.patch("chat/{chat_id}/mutes_members", dependencies=[Depends(limit_chat_participant)], status_code=200)
+async def mute_all_members(
+    chat_id: UUID,
+    muted_until: datetime,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    chat_participant_service: ChatParticipantService = Depends(get_chat_participant_service)
+):
+    return await chat_participant_service.mute_all_members_in_chat(
+        chat_id=chat_id,
+        muted_until=muted_until,
+        current_user_id=user.id
     )

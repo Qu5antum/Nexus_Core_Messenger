@@ -618,12 +618,12 @@ class MessageService:
 
                     raise NotFoundException("Message not found")
 
-                is_participant = await uow.chat_participants.is_participant(
+                participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden(
                     current_user_id,
                     message.chat_id
                 )
 
-                if not is_participant:
+                if not participant:
                     logger.warning(
                         "User not participant in chat, not possible to forward message, chat id: %s, current user id: %s",
                         message.chat_id,

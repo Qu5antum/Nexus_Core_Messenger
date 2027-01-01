@@ -44,6 +44,10 @@ class ChatParticipantService:
 		return f"common_chats:{user_id}"
 
 	@staticmethod
+	def _get_user_chat_by_id_cache_key(chat_id: UUID, user_id: UUID) -> str:
+		return f"chat:{chat_id}:user:{user_id}"
+
+	@staticmethod
 	def serialize_participant(participant, is_online: bool) -> dict:
 		user = participant.user
 
@@ -103,7 +107,7 @@ class ChatParticipantService:
 
 					raise AccessDeniedException("User can't add yourself to chat")
 
-				participant = await uow.chat_participants.check_is_participant_in_chat(user_id, chat_id)
+				participant = await uow.chat_participants.get_participant_by_user_id_chat_id(user_id, chat_id)
 
 				if participant:
 					if participant.left_at is None and not participant.is_hidden:
@@ -221,7 +225,7 @@ class ChatParticipantService:
 				participant.left_at = datetime.now(timezone.utc)
 				participant.role = ChatRole.MEMBER
 				participant.updated_at = datetime.now(timezone.utc)
-				participant.is_hidden = True
+				#participant.is_hidden = True
 
 				await uow.flush()
 				await uow.commit()
@@ -388,3 +392,235 @@ class ChatParticipantService:
 		logger.info("Successful response of participants in chat, chat id: %s", chat_id)
 
 		return participants
+
+	async def hide_chat(self, chat_id: UUID, current_user_id: UUID) -> dict[str, str]:
+		await self.helper.get_chat_or_404(chat_id)
+
+		change: bool = False
+
+		try:
+			async with self.uow_factory() as uow:
+				participant = await uow.chat_participants.get_participant_by_user_id_chat_id(chat_id, current_user_id)
+
+				if not participant:
+					logger.warning(
+						"User not participant in chat or chat is hidden, chat id: %s, user id: %s",
+						chat_id,
+						current_user_id
+					)
+
+					raise AccessDeniedException("User not participant in chat or chat is hidden")
+
+				if not participant.is_hidden:
+					participant.is_hidden = True
+					participant.updated_at = datetime.now(timezone.utc)
+					await uow.commit()
+					change = True
+
+		except (IntegrityError, SQLAlchemyError) as e:
+			logger.error(
+				"Database error, while hidding chat: %s",
+				e,
+				exc_info=True,
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			raise DatabaseException("Database error, while hidding chat") from e
+		
+		if change:
+			await self.redis.delete(self._get_user_chats_cache_key(current_user_id))
+			await self.redis.delete(self._get_user_chat_by_id_cache_key(chat_id, current_user_id))
+
+		logger.info("Chat removed from redis cache key, chat id: %s, user id: %s", chat_id, current_user_id)
+
+		logger.info(
+			"Chat successfully hided, chat id: %s, user id: %s",
+			chat_id,
+			current_user_id
+		)
+
+		return {"detail": "Chat successfully hided"}
+
+	async def restore_chat(self, chat_id: UUID, current_user_id: UUID) -> dict[str, str]:
+		await self.helper.get_chat_or_404(chat_id)
+
+		try:
+			async with self.uow_factory() as uow:
+				participant = await uow.chat_participants.get_participant_by_user_id_chat_id(chat_id, current_user_id)
+
+				if not participant or participant.left_at is not None:
+					logger.warning(
+						"User not participant in chat, chat id: %s, user id: %s",
+						chat_id,
+						current_user_id
+					)
+
+					raise AccessDeniedException("User not participant in chat")
+
+				if not participant.is_hidden:
+					logger.warning(
+						"Chat already restored, chat id: %s, user id: %s",
+						chat_id,
+						current_user_id
+					)
+
+					raise BadRequestException("Chat already restored")
+
+				participant.is_hidden = False
+				participant.updated_at = datetime.now(timezone.utc)
+
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
+			logger.error(
+				"Database error, while restoring chat: %s",
+				e,
+				exc_info=True,
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			raise DatabaseException("Database error, while restoring chat") from e
+
+		await self.redis.delete(self._get_user_chats_cache_key(current_user_id))
+		await self.redis.delete(self._get_user_chat_by_id_cache_key(chat_id, current_user_id))
+
+		logger.info("Chat removed from redis cache key, chat id: %s, user id: %s", chat_id, current_user_id)
+
+		logger.info(
+			"Chat successfully restored, chat id: %s, user id: %s",
+			chat_id,
+			current_user_id
+		)
+
+		return {"detail": "Chat successfully restored"}
+
+	async def mute_participant_in_chat(self, chat_id: UUID, current_user_id: UUID, participant_id: UUID, muted_until: datetime) -> dict[str, str]:
+		chat = await self.helper.get_chat_or_404(chat_id)
+				
+		if not chat.is_group:
+			logger.warning("Chat is private, not group chat", extra={"chat_id": str(chat_id)})
+
+			raise BadRequestException("Chat is not group, you can't mute participants")
+
+		await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
+
+		try:
+			async with self.uow_factory() as uow:
+				participant = await uow.chat_participants.get_participant_by_id_with_left_at_none(participant_id, chat_id)
+
+				if not participant:
+					logger.warning(
+						"User not participant in chat, chat id: %s, participant id: %s",
+						chat_id,
+						participant_id
+					)
+
+					raise NotFoundException("User not participant in chat")
+
+				if participant.user_id == current_user_id:
+					raise BadRequestException("User can't mute himself in chat")
+
+				if participant.role in (ChatRole.ADMIN, ChatRole.OWNER):
+					logger.warning(
+						"Participant can't mute Admin or Owner of the chat, chat id: %s, participant id: %s",
+						chat_id,
+						participant_id
+					)
+
+					raise AccessDeniedException("Participant can't mute Admin or Owner of the chat")
+
+				normalized_until = (
+					muted_until.replace(tzinfo=timezone.utc)
+					if muted_until.tzinfo is None
+					else muted_until.astimezone(timezone.utc)
+				)
+
+				if normalized_until <= datetime.now(timezone.utc):
+					raise BadRequestException("Muted until must be in the future")
+				
+				participant.muted_until = normalized_until
+				participant.updated_at = datetime.now(timezone.utc)
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
+			logger.error(
+				"Database error, while muting participant: %s",
+				e,
+				exc_info=True,
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			raise DatabaseException("Database error, while muting participant") from e
+
+		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+
+		logger.info(
+			"Chat participant cache key removed from redis cache, chat id: %s",
+			chat_id
+		)
+
+		logger.info(
+			"Participant successfully muted in chat, chat id: %s, user id: %s, participant id: %s, muted until",
+			chat_id,
+			current_user_id,
+			participant_id,
+			normalized_until.isoformat()
+		)
+
+		return {"detail": "Successfully muted participant in chat"}
+
+	async def mute_all_members_in_chat(self, chat_id: UUID, current_user_id: UUID, muted_until: datetime) -> dict[str, str]:
+		chat = await self.helper.get_chat_or_404(chat_id)
+				
+		if not chat.is_group:
+			logger.warning("Chat is private, not group chat", extra={"chat_id": str(chat_id)})
+
+			raise BadRequestException("Chat is not group, you can't mute participants")
+
+		await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
+
+		try:
+			async with self.uow_factory() as uow:
+				normalized_until = (
+					muted_until.replace(tzinfo=timezone.utc)
+					if muted_until.tzinfo is None
+					else muted_until.astimezone(timezone.utc)
+				)
+
+				if normalized_until <= datetime.now(timezone.utc):
+					raise BadRequestException("Muted until must be in the future")
+				
+				participants = await uow.chat_participants.get_all_members_in_chat(chat_id)
+
+				for participant in participants:
+					participant.muted_until = normalized_until
+					participant.updated_at = datetime.now(timezone.utc)
+
+				await uow.commit()
+
+		except (IntegrityError, SQLAlchemyError) as e:
+			logger.error(
+				"Database error, while muting all member participants: %s",
+				e,
+				exc_info=True,
+				extra={"chat_id": str(chat_id), "user_id": str(current_user_id)},
+			)
+
+			raise DatabaseException("Database error, while muting all member participants") from e
+
+		await self.redis.delete(self._get_participants_chat_id_cache_key(chat_id))
+		
+		logger.info(
+			"Chat participant cache key removed from redis cache, chat id: %s",
+			chat_id
+		)
+
+		logger.info(
+			"All member participant successfully muted in chat, chat id: %s, user id: %s, muted until",
+			chat_id,
+			current_user_id,
+			normalized_until.isoformat()
+		)
+
+		return {"detail": "Successfully muted participant in chat"}
+	

@@ -65,7 +65,7 @@ class ChatParticipantRepository(BaseRepository):
 
 		return result.scalar_one_or_none()
 
-	async def is_participant(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
+	async def get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		result = await self.session.execute(
 			select(self.model)
 			.where(
@@ -74,6 +74,19 @@ class ChatParticipantRepository(BaseRepository):
 				self.model.left_at == None,
 				self.model.is_hidden.is_(False)
 			)
+		)
+
+		return result.scalar_one_or_none()
+
+	async def get_participant_by_id_with_left_at_none(self, participant_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
+		result = await self.session.execute(
+			select(self.model)
+			.where(
+				self.model.id == participant_id,
+				self.model.chat_id == chat_id,
+				self.model.left_at == None,
+			)
+			.limit(1)
 		)
 
 		return result.scalar_one_or_none()
@@ -152,17 +165,6 @@ class ChatParticipantRepository(BaseRepository):
 		)
 
 		return list(result.scalars().all())
-
-	async def check_is_participant_in_chat(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
-		result = await self.session.execute(
-			select(self.model)
-			.where(
-				self.model.user_id == user_id,
-				self.model.chat_id == chat_id
-			)
-		)
-
-		return result.scalar_one_or_none()
 
 	async def search_participants_in_chat(
 		self,
@@ -282,3 +284,15 @@ class ChatParticipantRepository(BaseRepository):
 		)
 		return bool(await self.session.scalar(stmt))
 
+	async def get_all_members_in_chat(self, chat_id: UUID) -> list[ChatParticipant]:
+		result = await self.session.execute(
+			select(self.model)
+			.where(
+				self.model.chat_id == chat_id,
+				self.model.role == ChatRole.MEMBER,
+				self.model.left_at.is_(None)
+			)
+		)
+
+		return result.scalars().all()
+	
