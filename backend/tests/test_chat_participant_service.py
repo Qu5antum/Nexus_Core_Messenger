@@ -33,7 +33,6 @@ def make_chat_participant_service() -> tuple[
     uow.user_contacts = MagicMock()
     uow.user_contacts.get_user_id_by_contact_id = AsyncMock()
     uow.chat_participants = MagicMock()
-    uow.chat_participants.check_is_participant_in_chat = AsyncMock()
     uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
     uow.chat_participants.get_participant_by_id_chat_id = AsyncMock()
     uow.chat_participants.has_other_owner = AsyncMock()
@@ -583,7 +582,7 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
     service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
     service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
-    uow.chat_participants.check_is_participant_in_chat.return_value = False
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock()
 
     result = await service.add_participant_to_group_chat(
@@ -602,7 +601,7 @@ async def test_add_participant_to_group_chat_adds_user_invalidates_caches_and_pu
         contact_id,
         current_user_id,
     )
-    uow.chat_participants.check_is_participant_in_chat.assert_awaited_once_with(
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
         user.id,
         chat_id,
     )
@@ -693,7 +692,7 @@ async def test_add_participant_to_group_chat_raises_when_contact_is_unknown() ->
         contact_id,
         current_user_id,
     )
-    uow.chat_participants.check_is_participant_in_chat.assert_not_awaited()
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_not_awaited()
     uow.chat_participants.create.assert_not_awaited()
     redis.delete.assert_not_awaited()
 
@@ -720,7 +719,7 @@ async def test_add_participant_to_group_chat_rejects_adding_current_user() -> No
             current_user_id,
         )
 
-    uow.chat_participants.check_is_participant_in_chat.assert_not_awaited()
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_not_awaited()
     uow.chat_participants.create.assert_not_awaited()
     redis.delete.assert_not_awaited()
 
@@ -737,7 +736,7 @@ async def test_add_participant_to_group_chat_rejects_existing_participant() -> N
     )
     service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
-    uow.chat_participants.check_is_participant_in_chat.return_value = SimpleNamespace(
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = SimpleNamespace(
         left_at=None,
         is_hidden=False,
     )
@@ -765,7 +764,7 @@ async def test_add_participant_to_group_chat_wraps_database_error() -> None:
     )
     service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
-    uow.chat_participants.check_is_participant_in_chat.return_value = False
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
     uow.chat_participants.create.side_effect = SQLAlchemyError("insert failed")
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock()
 
@@ -792,7 +791,7 @@ async def test_add_participant_to_group_chat_succeeds_if_event_publishing_fails(
     )
     service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.user_contacts.get_user_id_by_contact_id.return_value = user.id
-    uow.chat_participants.check_is_participant_in_chat.return_value = False
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
     service.chat_pub.publish_participant_add_to_the_chat = AsyncMock(
         side_effect=RuntimeError("Redis unavailable")
     )

@@ -38,6 +38,7 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
     uow.chat_participants.get_user_participant_in_chats = AsyncMock()
     uow.chat_participants.is_participant = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden = AsyncMock()
     uow.chat_participants.create = AsyncMock()
     uow.session = MagicMock()
     uow.session.flush = AsyncMock()
@@ -474,7 +475,7 @@ async def test_mark_chat_as_read_updates_timestamp_flushes_and_publishes_event()
     current_user_id = uuid4()
     participant = SimpleNamespace(last_read_at=None)
     service.helper.get_chat_or_404 = AsyncMock()
-    uow.chat_participants.is_participant.return_value = participant
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden.return_value = participant
     service.chat_publisher.publish_chat_read = AsyncMock()
 
     result = await service.mark_chat_as_read(chat_id, current_user_id)
@@ -483,7 +484,7 @@ async def test_mark_chat_as_read_updates_timestamp_flushes_and_publishes_event()
     assert participant.last_read_at is not None
     assert participant.last_read_at.tzinfo is not None
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    uow.chat_participants.is_participant.assert_awaited_once_with(
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
@@ -501,7 +502,7 @@ async def test_mark_chat_as_read_rejects_non_participant_without_publishing() ->
     chat_id = uuid4()
     current_user_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock()
-    uow.chat_participants.is_participant.return_value = None
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden.return_value = None
     service.chat_publisher.publish_chat_read = AsyncMock()
 
     with pytest.raises(AccessDeniedException, match="User not participant in chat"):
@@ -535,7 +536,7 @@ async def test_mark_chat_as_read_wraps_database_error_and_does_not_publish() -> 
     current_user_id = uuid4()
     participant = SimpleNamespace(last_read_at=None)
     service.helper.get_chat_or_404 = AsyncMock()
-    uow.chat_participants.is_participant.return_value = participant
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_None_and_not_hidden.return_value = participant
     uow.session.flush.side_effect = SQLAlchemyError("flush failed")
     service.chat_publisher.publish_chat_read = AsyncMock()
 
