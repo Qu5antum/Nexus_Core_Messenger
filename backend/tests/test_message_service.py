@@ -13,7 +13,7 @@ from src.api.schemas.message_schema import (
     MessageUpdate,
     MessagesPaginatedRequest,
 )
-from src.database.models import MessageType, User
+from src.database.models import ChatRole, MessageType, User
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
@@ -47,6 +47,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.chats.chats_exists_by_multiple_ids = AsyncMock()
     uow.chat_participants = MagicMock()
     uow.chat_participants.is_participant = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
     uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden = AsyncMock()
     uow.chat_participants.get_muted_until_by_chat_ids = AsyncMock(
         return_value={}
@@ -55,6 +56,7 @@ def make_message_service() -> tuple[MessageService, AsyncMock, MagicMock]:
     uow.session.add_all = MagicMock()
     uow.session.flush = AsyncMock()
     uow.session.refresh = AsyncMock()
+    uow.commit = AsyncMock()
 
     uow_factory = MagicMock(return_value=uow)
     service = MessageService(uow_factory=uow_factory, redis_service=redis)
@@ -101,6 +103,157 @@ def make_message_record(
         sender=sender,
         attachments=attachments or [],
     )
+
+
+@pytest.mark.asyncio
+async def test_delete_message_for_owner_admin_deletes_message_files_and_caches() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message_id = uuid4()
+    current_user_id = uuid4()
+    sender_id = uuid4()
+    message = make_message_record(chat_id, sender_id, message_id)
+    attachment = SimpleNamespace(file_key="files/photo.png")
+    chat = SimpleNamespace(
+        chat_participants=[
+            SimpleNamespace(user_id=current_user_id),
+            SimpleNamespace(user_id=sender_id),
+        ]
+    )
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = message
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = SimpleNamespace(
+        role=ChatRole.MEMBER
+    )
+    uow.message_attachments.get_attachments_by_message_id.return_value = [attachment]
+    uow.message_attachments.count_attachments_that_has_same_file_key.return_value = 0
+    uow.chats.get_chat_with_participants.return_value = chat
+    service.file_service.delete_file = AsyncMock()
+
+    result = await service.delete_message_for_owner_admin_in_chat(
+        chat_id,
+        message_id,
+        current_user_id,
+    )
+
+    assert result == {"detail": "Message deleted"}
+    uow.messages.delete.assert_awaited_once_with(message)
+    uow.commit.assert_awaited_once_with()
+    service.file_service.delete_file.assert_awaited_once_with(
+        file_key=attachment.file_key
+    )
+    redis.delete.assert_any_await(
+        service._get_messages_by_chat_cache_key(current_user_id, chat_id)
+    )
+    redis.delete.assert_any_await(
+        service._get_messages_by_chat_cache_key(sender_id, chat_id)
+    )
+    redis.delete.assert_any_await(service._get_message_by_id_cache_key(message_id))
+
+
+@pytest.mark.asyncio
+async def test_delete_message_for_owner_admin_rejects_missing_message() -> None:
+    service, redis, uow = make_message_service()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = None
+
+    with pytest.raises(NotFoundException, match="Message not found"):
+        await service.delete_message_for_owner_admin_in_chat(
+            uuid4(),
+            uuid4(),
+            uuid4(),
+        )
+
+    uow.messages.delete.assert_not_awaited()
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_for_owner_admin_rejects_message_from_another_chat() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message = make_message_record(chat_id=uuid4())
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = message
+
+    with pytest.raises(BadRequestException, match="does not belong"):
+        await service.delete_message_for_owner_admin_in_chat(
+            chat_id,
+            message.id,
+            uuid4(),
+        )
+
+    uow.messages.delete.assert_not_awaited()
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_for_owner_admin_rejects_missing_sender_participant() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message = make_message_record(chat_id=chat_id)
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = message
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
+
+    with pytest.raises(NotFoundException, match="Participant not found"):
+        await service.delete_message_for_owner_admin_in_chat(
+            chat_id,
+            message.id,
+            uuid4(),
+        )
+
+    uow.messages.delete.assert_not_awaited()
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_for_owner_admin_rejects_owner_message() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message = make_message_record(chat_id=chat_id)
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = message
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = SimpleNamespace(
+        role=ChatRole.OWNER
+    )
+
+    with pytest.raises(AccessDeniedException, match="delete owner message"):
+        await service.delete_message_for_owner_admin_in_chat(
+            chat_id,
+            message.id,
+            uuid4(),
+        )
+
+    uow.messages.delete.assert_not_awaited()
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_message_for_owner_admin_wraps_database_error() -> None:
+    service, redis, uow = make_message_service()
+    chat_id = uuid4()
+    message = make_message_record(chat_id=chat_id)
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.messages.get_message_with_attachments_with_sender_and_reply.return_value = message
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = SimpleNamespace(
+        role=ChatRole.MEMBER
+    )
+    uow.message_attachments.get_attachments_by_message_id.return_value = []
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with pytest.raises(DatabaseException, match="Message not deleted"):
+        await service.delete_message_for_owner_admin_in_chat(
+            chat_id,
+            message.id,
+            uuid4(),
+        )
+
+    redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
