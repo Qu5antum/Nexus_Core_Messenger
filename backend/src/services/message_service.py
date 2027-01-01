@@ -7,12 +7,13 @@ from datetime import datetime, timezone
 import json
 from typing import Callable
 
-from src.database.models import MessageType, Message, MessageAttachment
+from src.database.models import MessageType, Message, MessageAttachment, ChatRole
 from src.api.schemas.message_schema import MessageRequest, MessageResponse, MessageUpdate, MessagesPaginatedRequest
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.access_denied_exception import AccessDeniedException
+from src.exception_handlers.forbidden_exception import ForbiddenException
 from .helper import Helper
 from src.publisher.chat_publisher import ChatPublisher
 from src.redis.redis_service import RedisService
@@ -76,10 +77,37 @@ class MessageService:
     async def send_message(self, chat_id: UUID, sender_id: UUID, message_create: MessageRequest, file: UploadFile | None = None) -> MessageResponse:
         await self.helper.get_chat_or_404(chat_id)
 
-        await self.helper.get_participant_or_403(
+        participant = await self.helper.get_participant_or_403(
             sender_id,
             chat_id
         )
+
+        is_muted = self.helper.check_is_muted(participant.muted_until)
+
+        if is_muted:
+            muted_until_iso = (
+                participant.muted_until.isoformat()
+                if participant.muted_until
+                else None
+            )
+
+            logger.warning(
+                "User is muted in chat",
+                extra={
+                    "chat_id": str(chat_id),
+                    "user_id": str(sender_id),
+                    "muted_until": muted_until_iso,
+                },
+            )
+
+            raise ForbiddenException(
+                detail=(
+                    f"You are muted in this chat until {muted_until_iso}"
+                    if muted_until_iso
+                    else "You are muted in this chat"
+                ),
+                code="muted",
+            )
 
         if not message_create and not file:
             raise ValueError("Message must contain text or file")
@@ -201,7 +229,34 @@ class MessageService:
 
     async def edit_message(self, chat_id: UUID, message_id: UUID, sender_id: UUID, message_update: MessageUpdate) -> MessageResponse:
         await self.helper.get_chat_or_404(chat_id)
-        await self.helper.get_participant_or_403(sender_id, chat_id)
+        participant = await self.helper.get_participant_or_403(sender_id, chat_id)
+
+        is_muted = self.helper.check_is_muted(participant.muted_until)
+        
+        if is_muted:
+            muted_until_iso = (
+                participant.muted_until.isoformat()
+                if participant.muted_until
+                else None
+            )
+
+            logger.warning(
+                "User is muted in chat",
+                extra={
+                    "chat_id": str(chat_id),
+                    "user_id": str(sender_id),
+                    "muted_until": muted_until_iso,
+                },
+            )
+
+            raise ForbiddenException(
+                detail=(
+                    f"You are muted in this chat until {muted_until_iso}"
+                    if muted_until_iso
+                    else "You are muted in this chat"
+                ),
+                code="muted",
+            )
 
         try:
             async with self.uow_factory() as uow:
@@ -284,7 +339,34 @@ class MessageService:
 
     async def delete_message(self, chat_id: UUID, message_id: UUID, sender_id: UUID) -> dict[str, str]:
         await self.helper.get_chat_or_404(chat_id)
-        await self.helper.get_participant_or_403(sender_id, chat_id)
+        participant = await self.helper.get_participant_or_403(sender_id, chat_id)
+
+        is_muted = self.helper.check_is_muted(participant.muted_until)
+        
+        if is_muted:
+            muted_until_iso = (
+                participant.muted_until.isoformat()
+                if participant.muted_until
+                else None
+            )
+
+            logger.warning(
+                "User is muted in chat",
+                extra={
+                    "chat_id": str(chat_id),
+                    "user_id": str(sender_id),
+                    "muted_until": muted_until_iso,
+                },
+            )
+
+            raise ForbiddenException(
+                detail=(
+                    f"You are muted in this chat until {muted_until_iso}"
+                    if muted_until_iso
+                    else "You are muted in this chat"
+                ),
+                code="muted",
+            )
 
         try:
             async with self.uow_factory() as uow:
@@ -323,17 +405,6 @@ class MessageService:
                         "message_id": str(message.id)
                     }
                 )
-
-                for file_key in file_keys:
-                    remaining_count = await uow.message_attachments.count_attachments_that_has_same_file_key(file_key)
-        
-                    if remaining_count == 0:
-                        try:
-                            await self.file_service.delete_file(file_key=file_key)
-                            logger.info(f"File in attachment deleted, file key: {file_key}")
-        
-                        except Exception as e:
-                            logger.warning(f"Failed to delete file from storage, file_key={file_key}: {e}")
         
                 chat = await uow.chats.get_chat_with_participants(chat_id)
 
@@ -349,6 +420,24 @@ class MessageService:
             )
 
             raise DatabaseException("Database error, message not deleted") from e
+
+        if file_keys:
+            async with self.uow_factory() as uow:
+                for file_key in file_keys:
+                    remaining_count = await uow.message_attachments.count_attachments_that_has_same_file_key(
+                        file_key
+                    )
+                    
+                    if remaining_count == 0:
+                        try:
+                            await self.file_service.delete_file(file_key=file_key)
+                            logger.info("File in attachment deleted, file key: %s", file_key)
+                        except Exception as e:
+                            logger.warning(
+                                "Failed to delete file from storage, file_key=%s: %s",
+                                file_key,
+                                e,
+                            )
 
         if chat:
             for participant in chat.chat_participants:
@@ -374,6 +463,9 @@ class MessageService:
         return {"detail": "Message deleted"}
 
     async def get_messages_in_chat(self, current_user_id: UUID, chat_id: UUID, messages_request: MessagesPaginatedRequest) -> list[MessageResponse]:
+        await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_participant_or_403(current_user_id, chat_id)
+        
         cache_key = self._get_messages_by_chat_cache_key(
             current_user_id, 
             chat_id,
@@ -391,10 +483,6 @@ class MessageService:
                 MessageResponse.model_validate(item)
                 for item in json.loads(cached_data)
             ]
-
-        await self.helper.get_chat_or_404(chat_id)
-
-        await self.helper.get_participant_or_403(current_user_id, chat_id)
 
         async with self.uow_factory() as uow:
             messages = await uow.messages.get_all_messages_by_chat_id(
@@ -426,6 +514,7 @@ class MessageService:
             for message in messages
         ]
 
+    # temporary method
     async def get_message_by_id(self, message_id: UUID, current_user_id: UUID) -> MessageResponse:
         cache_key = self._get_message_by_id_cache_key(message_id)
 
@@ -453,6 +542,14 @@ class MessageService:
                 return validated_data
 
             message = await uow.messages.get_message_with_sender_attachments_reply(message_id)
+
+            if not message:
+                logger.warning(
+                    "Message not found, message id: %s",
+                    message_id
+                )
+
+                raise NotFoundException("Message not found")
 
             await self.helper.get_participant_or_403(
                 current_user_id,
@@ -495,10 +592,27 @@ class MessageService:
 
         return messages
 
-    async def forward_message(self, current_user_id: UUID, chat_ids: list[UUID], message_id: UUID) -> dict[str, str]:
+    async def forward_message(
+        self,
+        chat_id: UUID,
+        current_user_id: UUID,
+        chat_ids: list[UUID],
+        message_id: UUID,
+    ) -> dict:
+        await self.helper.get_chat_or_404(chat_id)
+
         unique_chat_ids = list(set(chat_ids))
+
+        if not unique_chat_ids:
+            return {
+                "detail": "No messages forwarded (all target chats muted or same chat)",
+                "forwarded_count": 0,
+                "skipped_muted_chats": [],
+            }
+
         chats_to_invalidate: list = []
         messages_to_publish: list[MessageResponse] = []
+        muted_chats: list[dict[str, str]] = []
 
         try:
             async with self.uow_factory() as uow:
@@ -515,12 +629,21 @@ class MessageService:
 
                     raise NotFoundException("Message not found")
 
-                is_participant = await uow.chat_participants.is_participant(
+                if message.chat_id != chat_id:
+                    logger.warning(
+                        "Message not belong to this chat, chat id: %s, message id: %s",
+                        chat_id,
+                        message_id
+                    )
+
+                    raise BadRequestException("Message not belong to this chat")
+
+                participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(
                     current_user_id,
                     message.chat_id
                 )
 
-                if not is_participant:
+                if not participant:
                     logger.warning(
                         "User not participant in chat, not possible to forward message, chat id: %s, current user id: %s",
                         message.chat_id,
@@ -545,13 +668,51 @@ class MessageService:
 
                     raise NotFoundException("Some chats does not exists")
 
+                muted_map = await uow.chat_participants.get_muted_until_by_chat_ids(
+                    user_id=current_user_id,
+                    chat_ids=[chat.id for chat in existing_chats],
+                )
+
+                muted_chat_ids: set[UUID] = set()
+
+                for chat_id in unique_chat_ids:
+                    if chat_id == message.chat_id:
+                        continue
+
+                    muted_until = muted_map.get(chat_id)
+
+                    if muted_until is None:
+                        continue
+
+                    if muted_until.tzinfo is None:
+                        muted_until = muted_until.replace(tzinfo=timezone.utc)
+
+                    if muted_until > datetime.now(timezone.utc):
+                        muted_chat_ids.add(chat_id)
+                        muted_chats.append(
+                            {
+                                "chat_id": str(chat_id),
+                                "muted_until": muted_until.isoformat(),
+                            }
+                        )
+
+                if muted_chats:
+                    logger.warning(
+                        "Skipping muted target chats during forward",
+                        extra={
+                            "user_id": str(current_user_id),
+                            "message_id": str(message_id),
+                            "muted_chats": muted_chats,
+                        },
+                    )
+
                 source_attachments = getattr(message, "attachments", None) or []
 
                 new_messages: list[Message] = []
                 target_chat_ids: set[UUID] = set()
 
                 for chat_id in unique_chat_ids:
-                    if message.chat_id == chat_id:
+                    if chat_id == message.chat_id or chat_id in muted_chat_ids:
                         continue
 
                     new_attachments = [
@@ -579,11 +740,15 @@ class MessageService:
 
                 if not new_messages:
                     logger.info(
-                        "No target chats to forward message (same chat)",
+                        "No target chats to forward message",
                         extra={"message_id": str(message_id)},
                     )
 
-                    return {"detail": "Message successfully forwarded to chats"}
+                    return {
+                        "detail": "No messages forwarded (all target chats muted or same chat)",
+                        "forwarded_count": 0,
+                        "skipped_muted_chats": muted_chats,
+                    }
 
                 uow.session.add_all(new_messages)
                 await uow.session.flush()
@@ -645,7 +810,17 @@ class MessageService:
             extra={"message_id": str(message_id)},
         )
 
-        return {"detail": "Message successfully forwarded to chats"}
+        detail = (
+            "Message forwarded with skipped muted chats"
+            if muted_chats
+            else "Message successfully forwarded to chats"
+        )
+
+        return {
+            "detail": detail,
+            "forwarded_count": len(messages_to_publish),
+            "skipped_muted_chats": muted_chats,
+        }
 
     async def reply_to_message(
         self, 
@@ -655,16 +830,43 @@ class MessageService:
         message_create: MessageRequest, 
         file: UploadFile | None = None
     ) -> MessageResponse:
-        chat = await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_chat_or_404(chat_id)
 
-        await self.helper.get_participant_or_403(
+        participant = await self.helper.get_participant_or_403(
             sender_id,
             chat_id
         )
 
+        is_muted = self.helper.check_is_muted(participant.muted_until)
+        
+        if is_muted:
+            muted_until_iso = (
+                participant.muted_until.isoformat()
+                if participant.muted_until
+                else None
+            )
+
+            logger.warning(
+                "User is muted in chat",
+                extra={
+                    "chat_id": str(chat_id),
+                    "user_id": str(sender_id),
+                    "muted_until": muted_until_iso,
+                },
+            )
+
+            raise ForbiddenException(
+                detail=(
+                    f"You are muted in this chat until {muted_until_iso}"
+                    if muted_until_iso
+                    else "You are muted in this chat"
+                ),
+                code="muted",
+            )
+
         message = await self.helper.get_message_or_404(message_id)
 
-        if chat.id != message.chat_id:
+        if chat_id != message.chat_id:
             logger.warning("Message do not belong to this chat, chat id: %s, message id: %s", chat_id, message_id)
 
             raise BadRequestException("Message do not belong to this chat")
@@ -775,3 +977,113 @@ class MessageService:
         )
 
         return message_response
+
+    async def delete_message_for_owner_admin_in_chat(self, chat_id: UUID, message_id: UUID, current_user_id: UUID) -> dict[str, str]:
+        await self.helper.get_chat_or_404(chat_id)
+        await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
+
+        file_keys: set[str] = set()
+
+        try:
+            async with self.uow_factory() as uow:
+                message = await uow.messages.get_message_with_attachments_with_sender_and_reply(message_id)
+
+                if not message:
+                    logger.warning(
+                        "Message not found, message id: %s",
+                        message_id
+                    )
+
+                    raise NotFoundException("Message not found")
+
+                if chat_id != message.chat_id:
+                    logger.warning(
+                        "Message does not belong to this chat, chat id: %s, message id: %s",
+                        chat_id,
+                        message_id
+                    )
+
+                    raise BadRequestException("Message does not belong to this chat")
+
+                participant = await uow.chat_participants.get_participant_by_user_id_chat_id(chat_id, message.sender_id)
+
+                if not participant:
+                    logger.warning(
+                        "Participant not found, chat id: %s, user id: %s",
+                        chat_id, 
+                        message.sender_id
+                    )
+
+                    raise NotFoundException("Participant not found")
+
+                if participant.role == ChatRole.OWNER:
+                    logger.warning(
+                        "Not possible to delete owner message, chat id: %s, message id: %s, user id: %s",
+                        chat_id,
+                        message_id,
+                        current_user_id
+                    )
+
+                    raise AccessDeniedException("Not possible to delete owner message")
+
+                attachments = await uow.message_attachments.get_attachments_by_message_id(message_id=message_id)
+                file_keys = {att.file_key for att in attachments if att.file_key}
+
+                await uow.messages.delete(message)
+
+                await uow.commit()
+
+                chat = await uow.chats.get_chat_with_participants(chat_id)
+
+        except (SQLAlchemyError, IntegrityError) as e:
+            logger.error(
+                f"Message not deleted, database error: {e}",
+                exc_info=True,
+                extra={
+                    "chat_id": str(chat_id),
+                    "message_id": str(message_id),
+                    "user_id": str(current_user_id)
+                }
+            )
+
+            raise DatabaseException("Message not deleted") from e
+
+        if file_keys:
+            async with self.uow_factory() as uow:
+                for file_key in file_keys:
+                    remaining_count = await uow.message_attachments.count_attachments_that_has_same_file_key(
+                        file_key
+                    )
+
+                    if remaining_count == 0:
+                        try:
+                            await self.file_service.delete_file(file_key=file_key)
+                            logger.info("File in attachment deleted, file key: %s", file_key)
+                        except Exception as e:
+                            logger.warning(
+                                "Failed to delete file from storage, file_key=%s: %s",
+                                file_key,
+                                e,
+                            )
+
+        if chat:
+            for participant in chat.chat_participants:
+                await self.redis.delete(self._get_messages_by_chat_cache_key(participant.user_id, chat_id))
+
+                logger.info(
+                    "Messages in chat removed from redis cache, chat id: %s, user id: %s",
+                    chat_id,
+                    participant.user_id,
+                )
+
+        await self.redis.delete(self._get_message_by_id_cache_key(message_id))
+        logger.info(f"Message removed from redis cache, message_id: {message_id}")
+
+        logger.info(
+            "Message successfully deleted, chat id: %s, message id: %s, user id: %s",
+            chat_id,
+            message_id,
+            current_user_id
+        )
+
+        return {"detail": "Message deleted"}

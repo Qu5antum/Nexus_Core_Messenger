@@ -10,12 +10,7 @@ class WebsocketHelper:
 
     async def get_related_user_ids(self, user_id: UUID) -> set[UUID]:
         async with self.uow_factory() as uow:
-            chat_participants = await uow.chat_participants.get_user_participant_in_chats(user_id)
-                            
-            chat_ids = [
-                participant.chat_id
-                for participant in chat_participants
-            ]
+            chat_ids = await uow.chat_participants.get_user_participant_in_chats(user_id)
 
             chats = await uow.chats.get_chats_by_ids(chat_ids, user_id)
 

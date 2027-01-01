@@ -116,15 +116,16 @@ async def search_message(
         user.id
     )
 
-
-@message_route.post("/chat/message/{message_id}/forward_message", dependencies=[Depends(limit_message)], status_code=201)
+@message_route.post("/chat/{chat_id}/message/{message_id}/forward_message", dependencies=[Depends(limit_message)], status_code=201)
 async def forward_message(
+    chat_id: UUID,
     message_id: UUID,
     body: ForwardMessageSchema,
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
     message_service: MessageService = Depends(get_message_service)
 ):
     return await message_service.forward_message(
+        chat_id=chat_id,
         current_user_id=user.id,
         chat_ids=body.chat_ids,
         message_id=message_id
@@ -154,4 +155,22 @@ async def reply_to_message(
         message_id=message_id,
         message_create=message,
         file=file
+    )
+
+
+@message_route.delete(
+    "/chat/{chat}/message/{message_id}/delete_moderator",
+    dependencies=[Depends(limit_message)], 
+    status_code=201
+)
+async def delete_message_for_moderator(
+    chat_id: UUID,
+    message_id: UUID,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.USER)),
+    message_service: MessageService = Depends(get_message_service)
+):
+    return await message_service.delete_message_for_owner_admin_in_chat(
+        chat_id=chat_id,
+        message_id=message_id,
+        current_user_id=user.id
     )

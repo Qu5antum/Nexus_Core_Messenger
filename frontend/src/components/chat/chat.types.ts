@@ -14,8 +14,9 @@ export type ChatInfo = {
     title?: string | null
     description?: string | null
     is_group?: boolean
-    owner_id?: string | null
 }
+
+export type ChatRole = 'owner' | 'admin' | 'member'
 
 export type ParticipantUser = {
     id: string
@@ -35,6 +36,10 @@ export type Participant = {
     joined_at: string
     last_read_at?: string | null
     alias?: string | null
+    role: ChatRole
+    muted_until: string | null
+    left_at: string | null
+    is_hidden: boolean
     user?: ParticipantUser | null
 }
 

@@ -9,11 +9,13 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from src.api.schemas.chat_schema import ChatCreate, ChatResponse, ChatUpdate, CommonChatResponse
+from src.database.models import ChatRole
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.not_found_exception import NotFoundException
 from src.exception_handlers.db_exception import DatabaseException
 from src.exception_handlers.file_exception import FileNotFoundException
 from src.exception_handlers.access_denied_exception import AccessDeniedException
+from src.exception_handlers.forbidden_exception import ForbiddenException
 from .helper import Helper
 from .file_service import FileService
 from src.redis.redis_service import RedisService
@@ -43,6 +45,50 @@ class ChatService:
 	@staticmethod
 	def _get_common_chats_of_user_cache_key(user_id: UUID) -> str:
 		return f"common_chats:{user_id}"
+
+	async def _get_chat_participant_or_403(
+		self,
+		user_id: UUID,
+		chat_id: UUID,
+	):
+		async with self.uow_factory() as uow:
+			participant = await uow.chat_participants.get_participant_by_user_id_chat_id(
+				chat_id,
+				user_id,
+			)
+
+		if not participant:
+			logger.warning(
+				"User not participant in chat",
+				extra={
+					"chat_id": str(chat_id),
+					"user_id": str(user_id),
+				},
+			)
+			raise AccessDeniedException("User not participant in chat")
+
+		if participant.left_at:
+			logger.warning(
+				"User is no longer an active participant of the chat",
+				extra={
+					"chat_id": str(chat_id),
+					"user_id": str(user_id),
+					"left_at": participant.left_at.isoformat(),
+				},
+			)
+			raise ForbiddenException("You have left or been removed from this chat")
+
+		if participant.is_hidden:
+			logger.warning(
+				"Chat is hidden for user",
+				extra={
+					"chat_id": str(chat_id),
+					"user_id": str(user_id),
+				},
+			)
+			raise ForbiddenException("Chat is hidden")
+
+		return participant
 
 	async def create_private_chat(self, contact_id: UUID, current_user_id: UUID) -> ChatResponse:
 		user_id: UUID | None = None
@@ -75,7 +121,29 @@ class ChatService:
 				if chat and not chat.is_group:
 					chat = await uow.chats.get(id=chat.id)
 
-					logger.info("Private chat already exists between these users")
+					participant = await uow.chat_participants.get_participant_by_user_id_chat_id(
+						chat.id,
+						current_user_id,
+					)
+
+					if not participant:
+						raise AccessDeniedException("User is not a participant of this chat")
+
+					if participant.left_at is not None or participant.is_hidden:
+						now = datetime.now(timezone.utc)
+						participant.left_at = None
+						participant.is_hidden = False
+						participant.updated_at = now
+						await uow.flush()
+						await uow.commit()
+
+						await self.redis.delete(self._get_user_chats_cache_key(current_user_id))
+						await self.redis.delete(self._get_common_chats_of_user_cache_key(current_user_id))
+
+						logger.info(
+							"Private chat restored for user",
+							extra={"chat_id": str(chat.id), "user_id": str(current_user_id)},
+						)
 
 					return ChatResponse.model_validate(chat)
 
@@ -128,7 +196,6 @@ class ChatService:
 					is_group=True,
 					title=chat.title,
 					description=chat.description,
-					owner_id=current_user_id
 				)
 
 				if file:
@@ -143,7 +210,8 @@ class ChatService:
 
 				await uow.chat_participants.create(
 					chat_id=new_group_chat.id,
-					user_id=current_user_id
+					user_id=current_user_id,
+					role=ChatRole.OWNER
 				)
 
 				logger.info(
@@ -187,7 +255,7 @@ class ChatService:
 			)
 			raise BadRequestException("This chat is not group you can't edit it")
 
-		await self.helper.get_owner_or_403(current_user_id, chat_id)
+		await self.helper.get_owner_admin_or_403(current_user_id, chat_id)
 
 		old_avatar_url: str | None = None
 		file_key: str | None = None
@@ -295,7 +363,8 @@ class ChatService:
 
 	async def get_chat_by_id(self, chat_id: UUID, current_user_id: UUID) -> ChatResponse:
 		await self.helper.get_chat_or_404(chat_id)
-		await self.helper.get_participant_or_403(current_user_id, chat_id)
+
+		await self._get_chat_participant_or_403(current_user_id, chat_id)
 
 		cache_key = self._get_user_chat_by_id_cach_key(chat_id, current_user_id)
 
@@ -349,12 +418,7 @@ class ChatService:
 			]
 
 		async with self.uow_factory() as uow:
-			chat_participants = await uow.chat_participants.get_user_participant_in_chats(current_user_id)
-
-			chat_ids = [
-				participant.chat_id
-				for participant in chat_participants
-			]
+			chat_ids = await uow.chat_participants.get_user_participant_in_chats(current_user_id)
 
 			chats = await uow.chats.get_chats_by_ids(chat_ids, current_user_id)
 
@@ -381,7 +445,7 @@ class ChatService:
 
 	async def get_chat_avatar_image(self, chat_id: UUID, user_id: UUID) -> FileResponse:
 		chat = await self.helper.get_chat_or_404(chat_id)
-		await self.helper.get_participant_or_403(user_id, chat_id)
+		await self._get_chat_participant_or_403(user_id, chat_id)
 
 		avatar_url = chat.chat_avatar_url
 
@@ -458,7 +522,7 @@ class ChatService:
 
 		try:
 			async with self.uow_factory() as uow:
-				participant = await uow.chat_participants.is_participant(
+				participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(
 					current_user_id,
 					chat_id
 				)

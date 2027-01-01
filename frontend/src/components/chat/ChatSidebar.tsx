@@ -19,7 +19,7 @@ type ChatSidebarProps = {
     participants: Participant[]
     onlineUsers: Set<string>
     userAvatarUrls: Record<string, string>
-    isOwner: boolean
+    canManage: boolean
     onAddParticipant: (contactId: string) => Promise<boolean>
     onRemoveParticipant: (participant: Participant) => void
     onLeaveChat: () => void
@@ -30,13 +30,24 @@ function getContactName(contact: UserContact): string {
     return contact.alias?.trim() || contact.contact_user.username
 }
 
+function getParticipantRoleLabel(role: Participant['role']): string {
+    switch (role) {
+        case 'owner':
+            return 'Владелец'
+        case 'admin':
+            return 'Администратор'
+        default:
+            return 'Участник'
+    }
+}
+
 export default function ChatSidebar({
     chatId,
     currentUserId,
     participants,
     onlineUsers,
     userAvatarUrls,
-    isOwner,
+    canManage,
     onAddParticipant,
     onRemoveParticipant,
     onLeaveChat,
@@ -222,6 +233,9 @@ export default function ChatSidebar({
                                     </div>
                                     <div className="participant-details">
                                         <span className="participant-name">{name}</span>
+                                        <span className={`participant-role role-${participant.role}`}>
+                                            {getParticipantRoleLabel(participant.role)}
+                                        </span>
                                         {isCurrent ? (
                                             <span className="participant-current">Вы</span>
                                         ) : isOnline ? (
@@ -233,7 +247,7 @@ export default function ChatSidebar({
                                         )}
                                     </div>
                                 </div>
-                                {isOwner && !isCurrent && userId && (
+                                {canManage && !isCurrent && userId && (
                                     <button
                                         type="button"
                                         className="participant-remove"
@@ -251,7 +265,7 @@ export default function ChatSidebar({
                 </div>
             </div>
 
-            {isOwner && (
+            {canManage && (
                 <section className="sidebar-section add-participant-section" aria-labelledby="add-participant-title">
                     <div className="add-participant-heading">
                         <button

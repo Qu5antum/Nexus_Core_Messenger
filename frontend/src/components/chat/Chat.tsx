@@ -24,7 +24,7 @@ export default function Chat() {
     const handleForwardSubmit = async (targetChatIds: string[]) => {
         if (!forwardingMessage) return;
         
-        await forwardMessage(forwardingMessage.id, {
+        await forwardMessage(chatId, forwardingMessage.id, {
             chat_ids: targetChatIds
         });
         

@@ -20,17 +20,6 @@ class ChatRepository(BaseRepository):
 		super().__init__(session)
 		self.user_repo = UserRepository(session=session)
 
-	async def get_chat_by_owner_id(self, owner_id: UUID, chat_id: UUID) -> Optional[Chat]:
-		result = await self.session.execute(
-			select(self.model)
-			.where(
-				self.model.owner_id == owner_id,
-				self.model.id == chat_id
-			)
-		)
-
-		return result.scalar_one_or_none()
-
 	async def get_chat_if_private_title_as_username(
 		self,
 		chat_id: UUID,
@@ -163,7 +152,9 @@ class ChatRepository(BaseRepository):
 			.join(self.model.chat_participants)
 			.where(
 				ChatParticipant.user_id.in_([user_id, current_user_id]),
-				self.model.is_group.is_(True)
+				ChatParticipant.left_at == None,
+				ChatParticipant.is_hidden.is_(False),
+				self.model.is_group.is_(True),
 			)
 			.having(
 				func.count(func.distinct(ChatParticipant.user_id)) == 2
@@ -184,6 +175,8 @@ class ChatRepository(BaseRepository):
 			.where(
 				self.model.id.in_(chat_ids),
 				ChatParticipant.user_id == user_id,
+				ChatParticipant.left_at == None,
+				ChatParticipant.is_hidden.is_(False)
 			)
 			.distinct()
 		)
@@ -219,7 +212,10 @@ class ChatRepository(BaseRepository):
 				selectinload(self.model.chat_participants).selectinload(ChatParticipant.user)
 			)
 			.join(self.model.chat_participants)
-			.where(ChatParticipant.user_id == current_user_id)
+			.where(
+				ChatParticipant.user_id == current_user_id,
+				ChatParticipant.left_at == None
+			)
 			.distinct()
 		)
 

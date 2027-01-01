@@ -67,3 +67,6 @@ class UnitOfWork(AbstractUnitOfWork):
 
     async def rollback(self) -> None:
         await self.session.rollback()
+
+    async def flush(self) -> None:
+        await self.session.flush()

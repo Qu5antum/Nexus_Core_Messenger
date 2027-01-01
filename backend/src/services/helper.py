@@ -1,6 +1,7 @@
 from uuid import UUID
 import logging
 from typing import Optional, Callable
+from datetime import datetime, timezone
 
 from src.database.models import Chat, ChatParticipant, Message, User, UserContact
 from src.exception_handlers.not_found_exception import NotFoundException
@@ -13,6 +14,16 @@ logger = logging.getLogger("helper")
 class Helper:
 	def __init__(self, uow_factory: Callable[[], UnitOfWork]):
 		self.uow_factory = uow_factory
+
+	@staticmethod
+	def check_is_muted(muted_until: datetime | None) -> bool:
+		if muted_until is None:
+			return False
+
+		if muted_until.tzinfo is None:
+			muted_until = muted_until.replace(tzinfo=timezone.utc)
+
+		return muted_until > datetime.now(timezone.utc)
 
 	async def get_chat_or_404(self, chat_id: UUID) -> Optional[Chat]:
 		async with self.uow_factory() as uow:
@@ -28,26 +39,41 @@ class Helper:
 
 			return chat
 
-	async def get_owner_or_403(self, owner_id: UUID, chat_id: UUID) -> Optional[Chat]:
+	async def get_owner_admin_or_403(self, current_user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		async with self.uow_factory() as uow:
-			is_owner = await uow.chats.get_chat_by_owner_id(owner_id, chat_id)
+			is_owner = await uow.chat_participants.get_chat_participant_id_owner_or_admin_by_user_id_chat_id(chat_id, current_user_id)
 			
 			if not is_owner:
 				logger.warning(
-					"User not owner of this chat",
+					"Permision denied for this group chat",
 					extra={
 						"chat_id": str(chat_id),
-						"user_id": str(owner_id)
+						"user_id": str(current_user_id)
 					}
 				)
 
-				raise AccessDeniedException("Permision denied, this group chat not belong to user")
+				raise AccessDeniedException("Permision denied for this group chat")
 
 			return is_owner
 
+	async def get_owner_or_403(self, current_user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
+		async with self.uow_factory() as uow:
+			owner = await uow.chat_participants.get_chat_pariticipant_owner_by_chat_user_id(chat_id, current_user_id)
+
+			if not owner:
+				logger.warning(
+					"Permission denied for this group chat, chat id: %s, user id: %s",
+					chat_id,
+					current_user_id
+				)
+
+				raise AccessDeniedException("Permision denied for this group chat")
+
+		return owner
+
 	async def get_participant_or_403(self, user_id: UUID, chat_id: UUID) -> Optional[ChatParticipant]:
 		async with self.uow_factory() as uow:
-			participant = await uow.chat_participants.is_participant(
+			participant = await uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden(
 				user_id,
 				chat_id
 			)

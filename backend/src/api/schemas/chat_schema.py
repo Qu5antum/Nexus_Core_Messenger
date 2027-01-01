@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict
 from typing import Optional
 from uuid import UUID
 
+from src.database.models import ChatRole
 from .user_schema import UserOut, CommonChatUserOut
 
 
@@ -17,7 +18,6 @@ class ChatResponse(BaseModel):
 	title: Optional[str] = None
 	chat_avatar_url: Optional[str] = None
 	description: Optional[str] = None
-	owner_id: Optional[UUID] = None
 
 	model_config = ConfigDict(from_attributes=True)
 
@@ -25,7 +25,6 @@ class ChatResponse(BaseModel):
 class ChatUpdate(BaseModel):
 	title: Optional[str] = None
 	description: Optional[str] = None
-	owner_id: Optional[UUID] = None
 
 
 class ChatParticipantResponse(BaseModel):
@@ -35,6 +34,10 @@ class ChatParticipantResponse(BaseModel):
 	joined_at: datetime
 	last_read_at: datetime | None = None
 	alias: str | None = None
+	role: ChatRole
+	muted_until: datetime | None
+	left_at: datetime | None
+	is_hidden: bool
 	user: UserOut
 
 	model_config = ConfigDict(from_attributes=True)

@@ -13,7 +13,6 @@ export type Participant = ChatParticipantResponse
 export type ChatUpdate = {
     title?: string
     description?: string
-    owner_id?: string
     file?: File | null
 }
 
@@ -52,9 +51,6 @@ export const updateChat = (
     }
     if (data.description !== undefined && data.description !== null) {
         formData.append('description', data.description)
-    }
-    if (data.owner_id !== undefined && data.owner_id !== null) {
-        formData.append('owner_id', data.owner_id)
     }
     if (data.file) {
         formData.append('file', data.file, data.file.name)

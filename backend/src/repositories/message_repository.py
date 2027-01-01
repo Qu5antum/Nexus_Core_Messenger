@@ -112,6 +112,8 @@ class MessageRepository(BaseRepository):
             select(func.count(self.model.id))
             .join(
                 ChatParticipant,
+                ChatParticipant.left_at == None,
+                ChatParticipant.is_hidden.is_(False),
                 (ChatParticipant.chat_id == self.model.chat_id)
                 & (ChatParticipant.user_id == sender_id),
             )
@@ -142,4 +144,5 @@ class MessageRepository(BaseRepository):
             )
             .where(self.model.id == message_id)
         )
-        return result.scalar_one_or_none()
+        
+        return result.scalar_one_or_none()  

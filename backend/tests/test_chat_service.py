@@ -13,6 +13,7 @@ from src.api.schemas.chat_schema import (
     ChatUpdate,
     CommonChatResponse,
 )
+from src.database.models import ChatRole
 from src.exception_handlers.access_denied_exception import AccessDeniedException
 from src.exception_handlers.bad_request_exception import BadRequestException
 from src.exception_handlers.db_exception import DatabaseException
@@ -34,8 +35,10 @@ def make_chat_service() -> tuple[ChatService, AsyncMock, MagicMock]:
     uow.chat_participants = MagicMock()
     uow.chat_participants.get_private_chat_of_two_user = AsyncMock()
     uow.chat_participants.get_user_ids_by_chat_id = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
     uow.chat_participants.get_user_participant_in_chats = AsyncMock()
     uow.chat_participants.is_participant = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden = AsyncMock()
     uow.chat_participants.create = AsyncMock()
     uow.session = MagicMock()
     uow.session.flush = AsyncMock()
@@ -64,7 +67,6 @@ def make_private_chat(chat_id=None) -> SimpleNamespace:
         title=None,
         chat_avatar_url=None,
         description=None,
-        owner_id=None,
     )
 
 
@@ -75,7 +77,6 @@ def make_group_chat(chat_id=None) -> SimpleNamespace:
         title="Study group",
         chat_avatar_url=None,
         description="Group for studying",
-        owner_id=None,
     )
 
 
@@ -89,7 +90,7 @@ async def test_get_chat_avatar_image_returns_existing_group_avatar(tmp_path) -> 
     chat = make_group_chat(chat_id)
     chat.chat_avatar_url = str(avatar_path)
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
 
     result = await service.get_chat_avatar_image(chat_id, user_id)
 
@@ -97,7 +98,7 @@ async def test_get_chat_avatar_image_returns_existing_group_avatar(tmp_path) -> 
     assert result.media_type == "image/*"
     assert result.headers["cache-control"] == "no-store"
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_participant_or_403.assert_awaited_once_with(user_id, chat_id)
+    service._get_chat_participant_or_403.assert_awaited_once_with(user_id, chat_id)
     service.uow_factory.assert_not_called()
 
 
@@ -110,7 +111,7 @@ async def test_get_chat_avatar_image_resolves_private_chat_avatar_for_user(tmp_p
     avatar_path.write_bytes(b"image bytes")
     chat = make_private_chat(chat_id)
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
     uow.chats.change_private_chat_avatar.return_value = SimpleNamespace(
         chat_avatar_url=str(avatar_path)
     )
@@ -122,7 +123,7 @@ async def test_get_chat_avatar_image_resolves_private_chat_avatar_for_user(tmp_p
         chat_id=chat_id,
         current_user_id=user_id,
     )
-    service.helper.get_participant_or_403.assert_awaited_once_with(user_id, chat_id)
+    service._get_chat_participant_or_403.assert_awaited_once_with(user_id, chat_id)
 
 
 @pytest.mark.asyncio
@@ -133,7 +134,7 @@ async def test_get_chat_avatar_image_raises_when_avatar_is_not_set() -> None:
     service.helper.get_chat_or_404 = AsyncMock(
         return_value=make_group_chat(chat_id)
     )
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
 
     with pytest.raises(FileNotFoundException, match="Avatar file not found"):
         await service.get_chat_avatar_image(chat_id, user_id)
@@ -149,7 +150,7 @@ async def test_get_chat_avatar_image_raises_when_avatar_file_is_missing(tmp_path
     chat = make_group_chat(chat_id)
     chat.chat_avatar_url = str(tmp_path / "missing.png")
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
 
     with pytest.raises(FileNotFoundException, match="Avatar file not found"):
         await service.get_chat_avatar_image(chat_id, user_id)
@@ -163,7 +164,7 @@ async def test_get_chat_avatar_image_checks_membership_before_resolving_avatar()
     chat = make_private_chat(chat_id)
     chat.chat_avatar_url = "private-avatar.png"
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_participant_or_403 = AsyncMock(
+    service._get_chat_participant_or_403 = AsyncMock(
         side_effect=AccessDeniedException("User not participant in chat")
     )
 
@@ -180,7 +181,7 @@ async def test_get_chat_by_id_returns_cached_chat_after_access_checks() -> None:
     current_user_id = uuid4()
     cache_key = f"chat:{chat_id}:user:{current_user_id}"
     service.helper.get_chat_or_404 = AsyncMock()
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
     redis.get.return_value = json.dumps(
         {
             "id": str(chat_id),
@@ -197,7 +198,7 @@ async def test_get_chat_by_id_returns_cached_chat_after_access_checks() -> None:
     assert result.title == "Study group"
     assert result.description == "Group for studying"
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_participant_or_403.assert_awaited_once_with(
+    service._get_chat_participant_or_403.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
@@ -214,7 +215,7 @@ async def test_get_chat_by_id_loads_and_caches_chat_on_cache_miss() -> None:
     cache_key = f"chat:{chat_id}:user:{current_user_id}"
     chat = make_group_chat(chat_id)
     service.helper.get_chat_or_404 = AsyncMock()
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
     redis.get.return_value = None
     uow.chats.get_chat_if_private_title_as_username.return_value = chat
 
@@ -224,7 +225,7 @@ async def test_get_chat_by_id_loads_and_caches_chat_on_cache_miss() -> None:
     assert result.is_group is True
     assert result.title == chat.title
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_participant_or_403.assert_awaited_once_with(
+    service._get_chat_participant_or_403.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
@@ -245,7 +246,7 @@ async def test_get_chat_by_id_raises_not_found_when_repository_returns_no_chat()
     chat_id = uuid4()
     current_user_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock()
-    service.helper.get_participant_or_403 = AsyncMock()
+    service._get_chat_participant_or_403 = AsyncMock()
     redis.get.return_value = None
     uow.chats.get_chat_if_private_title_as_username.return_value = None
 
@@ -265,7 +266,7 @@ async def test_get_chat_by_id_propagates_participant_access_denial_before_cache_
     chat_id = uuid4()
     current_user_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock()
-    service.helper.get_participant_or_403 = AsyncMock(
+    service._get_chat_participant_or_403 = AsyncMock(
         side_effect=AccessDeniedException("User not participant in chat")
     )
 
@@ -312,9 +313,7 @@ async def test_get_user_chats_loads_repository_results_and_caches_serialized_cha
     cache_key = f"chats:{current_user_id}"
     chat = make_group_chat(chat_id)
     redis.get.return_value = None
-    uow.chat_participants.get_user_participant_in_chats.return_value = [
-        SimpleNamespace(chat_id=chat_id)
-    ]
+    uow.chat_participants.get_user_participant_in_chats.return_value = [chat_id]
     uow.chats.get_chats_by_ids.return_value = [chat]
 
     result = await service.get_user_chats(current_user_id)
@@ -476,7 +475,7 @@ async def test_mark_chat_as_read_updates_timestamp_flushes_and_publishes_event()
     current_user_id = uuid4()
     participant = SimpleNamespace(last_read_at=None)
     service.helper.get_chat_or_404 = AsyncMock()
-    uow.chat_participants.is_participant.return_value = participant
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden.return_value = participant
     service.chat_publisher.publish_chat_read = AsyncMock()
 
     result = await service.mark_chat_as_read(chat_id, current_user_id)
@@ -485,7 +484,7 @@ async def test_mark_chat_as_read_updates_timestamp_flushes_and_publishes_event()
     assert participant.last_read_at is not None
     assert participant.last_read_at.tzinfo is not None
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    uow.chat_participants.is_participant.assert_awaited_once_with(
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
@@ -503,7 +502,7 @@ async def test_mark_chat_as_read_rejects_non_participant_without_publishing() ->
     chat_id = uuid4()
     current_user_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock()
-    uow.chat_participants.is_participant.return_value = None
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden.return_value = None
     service.chat_publisher.publish_chat_read = AsyncMock()
 
     with pytest.raises(AccessDeniedException, match="User not participant in chat"):
@@ -537,7 +536,7 @@ async def test_mark_chat_as_read_wraps_database_error_and_does_not_publish() -> 
     current_user_id = uuid4()
     participant = SimpleNamespace(last_read_at=None)
     service.helper.get_chat_or_404 = AsyncMock()
-    uow.chat_participants.is_participant.return_value = participant
+    uow.chat_participants.get_participant_by_user_id_chat_id_with_left_at_none_and_not_hidden.return_value = participant
     uow.session.flush.side_effect = SQLAlchemyError("flush failed")
     service.chat_publisher.publish_chat_read = AsyncMock()
 
@@ -721,6 +720,10 @@ async def test_create_private_chat_returns_existing_private_chat_without_creatin
         is_group=False,
     )
     uow.chats.get.return_value = existing_chat
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = SimpleNamespace(
+        left_at=None,
+        is_hidden=False,
+    )
 
     result = await service.create_private_chat(contact_id, current_user_id)
 
@@ -754,7 +757,6 @@ async def test_create_group_chat_creates_group_adds_owner_and_invalidates_caches
     service, redis, uow = make_chat_service()
     current_user_id = uuid4()
     chat = make_group_chat()
-    chat.owner_id = current_user_id
     chat_create = ChatCreate(title="Study group", description="Group for studying")
     uow.chats.create.return_value = chat
 
@@ -768,11 +770,11 @@ async def test_create_group_chat_creates_group_adds_owner_and_invalidates_caches
         is_group=True,
         title="Study group",
         description="Group for studying",
-        owner_id=current_user_id,
     )
     uow.chat_participants.create.assert_awaited_once_with(
         chat_id=chat.id,
         user_id=current_user_id,
+        role=ChatRole.OWNER,
     )
     assert redis.delete.await_args_list == [
         call(f"chats:{current_user_id}"),
@@ -785,7 +787,6 @@ async def test_create_group_chat_saves_avatar_and_returns_its_key() -> None:
     service, redis, uow = make_chat_service()
     current_user_id = uuid4()
     chat = make_group_chat()
-    chat.owner_id = current_user_id
     avatar_file = object()
     uow.chats.create.return_value = chat
     service.file_service.save_chat_avatar_file = AsyncMock(
@@ -807,6 +808,7 @@ async def test_create_group_chat_saves_avatar_and_returns_its_key() -> None:
     uow.chat_participants.create.assert_awaited_once_with(
         chat_id=chat.id,
         user_id=current_user_id,
+        role=ChatRole.OWNER,
     )
     assert redis.delete.await_args_list == [
         call(f"chats:{current_user_id}"),
@@ -819,7 +821,6 @@ async def test_create_group_chat_deletes_uploaded_avatar_when_database_operation
     service, redis, uow = make_chat_service()
     current_user_id = uuid4()
     chat = make_group_chat()
-    chat.owner_id = current_user_id
     avatar_file = object()
     uow.chats.create.return_value = chat
     uow.chat_participants.create.side_effect = SQLAlchemyError(
@@ -854,7 +855,7 @@ async def test_update_chat_updates_fields_and_invalidates_each_participants_cach
     participant_ids = [uuid4(), uuid4()]
     chat = make_group_chat(chat_id)
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.chats.get.return_value = chat
     uow.chat_participants.get_user_ids_by_chat_id.return_value = participant_ids
 
@@ -871,7 +872,7 @@ async def test_update_chat_updates_fields_and_invalidates_each_participants_cach
     assert result.id == chat_id
     assert result.title == "Updated group"
     service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
-    service.helper.get_owner_or_403.assert_awaited_once_with(
+    service.helper.get_owner_admin_or_403.assert_awaited_once_with(
         current_user_id,
         chat_id,
     )
@@ -895,12 +896,12 @@ async def test_update_chat_rejects_private_chat() -> None:
     current_user_id = uuid4()
     private_chat = make_private_chat(chat_id)
     service.helper.get_chat_or_404 = AsyncMock(return_value=private_chat)
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
 
     with pytest.raises(BadRequestException, match="This chat is not group"):
         await service.update_chat(chat_id, ChatUpdate(title="Not allowed"), current_user_id)
 
-    service.helper.get_owner_or_403.assert_not_awaited()
+    service.helper.get_owner_admin_or_403.assert_not_awaited()
     service.uow_factory.assert_not_called()
     redis.delete.assert_not_awaited()
 
@@ -913,7 +914,7 @@ async def test_update_chat_replaces_avatar_and_deletes_old_avatar_file() -> None
     chat = make_group_chat(chat_id)
     chat.chat_avatar_url = "chat_avatars/old.png"
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.chats.get.return_value = chat
     uow.chats.update.return_value = chat
     uow.chat_participants.get_user_ids_by_chat_id.return_value = []
@@ -948,7 +949,7 @@ async def test_update_chat_raises_not_found_if_chat_disappears_before_update() -
     chat_id = uuid4()
     current_user_id = uuid4()
     service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.chats.get.return_value = None
 
     with pytest.raises(NotFoundException, match="Chat not found"):
@@ -966,7 +967,7 @@ async def test_update_chat_cleans_new_avatar_and_wraps_database_error() -> None:
     current_user_id = uuid4()
     chat = make_group_chat(chat_id)
     service.helper.get_chat_or_404 = AsyncMock(return_value=chat)
-    service.helper.get_owner_or_403 = AsyncMock()
+    service.helper.get_owner_admin_or_403 = AsyncMock()
     uow.chats.get.return_value = chat
     uow.chats.update.side_effect = SQLAlchemyError("update failed")
     service.file_service.save_chat_avatar_file = AsyncMock(
