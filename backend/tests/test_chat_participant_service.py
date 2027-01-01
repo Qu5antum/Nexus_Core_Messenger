@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
@@ -35,6 +35,8 @@ def make_chat_participant_service() -> tuple[
     uow.chat_participants = MagicMock()
     uow.chat_participants.get_participant_by_user_id_chat_id = AsyncMock()
     uow.chat_participants.get_participant_by_id_chat_id = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none = AsyncMock()
+    uow.chat_participants.get_all_members_in_chat = AsyncMock()
     uow.chat_participants.has_other_owner = AsyncMock()
     uow.chat_participants.get_participants = AsyncMock()
     uow.chat_participants.search_participants_in_chat = AsyncMock()
@@ -531,6 +533,293 @@ async def test_restore_chat_wraps_database_error_without_invalidating_caches() -
 
     with pytest.raises(DatabaseException, match="Database error, while restoring chat"):
         await service.restore_chat(chat_id, current_user_id)
+
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_participant_in_chat_mutes_member_commits_and_invalidates_cache() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant_id = uuid4()
+    participant = SimpleNamespace(
+        user_id=uuid4(),
+        role=ChatRole.MEMBER,
+        muted_until=None,
+        updated_at=None,
+    )
+    muted_until = datetime.now(timezone.utc) + timedelta(days=1)
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    result = await service.mute_participant_in_chat(
+        chat_id,
+        current_user_id,
+        participant_id,
+        muted_until,
+    )
+
+    assert result == {"detail": "Successfully muted participant in chat"}
+    assert participant.muted_until == muted_until
+    assert participant.updated_at is not None
+    assert participant.updated_at.tzinfo is not None
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_owner_admin_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chat_participants.get_participant_by_id_with_left_at_none.assert_awaited_once_with(
+        participant_id,
+        chat_id,
+    )
+    uow.commit.assert_awaited_once_with()
+    redis.delete.assert_awaited_once_with(f"participants:{chat_id}")
+
+
+@pytest.mark.asyncio
+async def test_mute_participant_in_chat_rejects_private_chat() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(id=chat_id, is_group=False)
+    )
+
+    with pytest.raises(
+        BadRequestException,
+        match="Chat is not group, you can't mute participants",
+    ):
+        await service.mute_participant_in_chat(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    service.uow_factory.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_participant_in_chat_requires_owner_permission() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("Permission denied")
+    )
+
+    with pytest.raises(AccessDeniedException, match="Permission denied"):
+        await service.mute_participant_in_chat(
+            chat_id,
+            current_user_id,
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    service.uow_factory.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_participant_in_chat_rejects_missing_participant() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = None
+
+    with pytest.raises(NotFoundException, match="User not participant in chat"):
+        await service.mute_participant_in_chat(
+            chat_id,
+            current_user_id,
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_participant_in_chat_rejects_muting_self() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(
+        user_id=current_user_id,
+        role=ChatRole.MEMBER,
+    )
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    with pytest.raises(BadRequestException, match="User can't mute himself in chat"):
+        await service.mute_participant_in_chat(
+            chat_id,
+            current_user_id,
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [ChatRole.ADMIN, ChatRole.OWNER])
+async def test_mute_participant_in_chat_rejects_admin_or_owner(role: ChatRole) -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    participant = SimpleNamespace(
+        user_id=uuid4(),
+        role=role,
+    )
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+
+    with pytest.raises(
+        AccessDeniedException,
+        match="Participant can't mute Admin or Owner of the chat",
+    ):
+        await service.mute_participant_in_chat(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_participant_in_chat_wraps_database_error_without_invalidating_cache() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    participant = SimpleNamespace(
+        user_id=uuid4(),
+        role=ChatRole.MEMBER,
+        muted_until=None,
+        updated_at=None,
+    )
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_participant_by_id_with_left_at_none.return_value = participant
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with pytest.raises(DatabaseException, match="Database error, while muting participant"):
+        await service.mute_participant_in_chat(
+            chat_id,
+            uuid4(),
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_all_members_in_chat_mutes_members_commits_and_invalidates_cache() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    muted_until = datetime.now(timezone.utc) + timedelta(days=1)
+    participants = [
+        SimpleNamespace(muted_until=None, updated_at=None),
+        SimpleNamespace(muted_until=None, updated_at=None),
+    ]
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_all_members_in_chat.return_value = participants
+
+    result = await service.mute_all_members_in_chat(
+        chat_id,
+        current_user_id,
+        muted_until,
+    )
+
+    assert result == {"detail": "Successfully muted participant in chat"}
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    service.helper.get_owner_admin_or_403.assert_awaited_once_with(
+        current_user_id,
+        chat_id,
+    )
+    uow.chat_participants.get_all_members_in_chat.assert_awaited_once_with(chat_id)
+    uow.commit.assert_awaited_once_with()
+    redis.delete.assert_awaited_once_with(f"participants:{chat_id}")
+    for participant in participants:
+        assert participant.muted_until == muted_until
+        assert participant.updated_at is not None
+        assert participant.updated_at.tzinfo is not None
+
+
+@pytest.mark.asyncio
+async def test_mute_all_members_in_chat_rejects_private_chat() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(
+        return_value=SimpleNamespace(id=chat_id, is_group=False)
+    )
+
+    with pytest.raises(
+        BadRequestException,
+        match="Chat is not group, you can't mute participants",
+    ):
+        await service.mute_all_members_in_chat(
+            chat_id,
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    service.uow_factory.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_all_members_in_chat_requires_owner_permission() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock(
+        side_effect=AccessDeniedException("Permission denied")
+    )
+
+    with pytest.raises(AccessDeniedException, match="Permission denied"):
+        await service.mute_all_members_in_chat(
+            chat_id,
+            current_user_id,
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+    service.uow_factory.assert_not_called()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mute_all_members_in_chat_wraps_database_error_without_invalidating_cache() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    participants = [SimpleNamespace(muted_until=None, updated_at=None)]
+    service.helper.get_chat_or_404 = AsyncMock(return_value=make_group_chat(chat_id))
+    service.helper.get_owner_admin_or_403 = AsyncMock()
+    uow.chat_participants.get_all_members_in_chat.return_value = participants
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with pytest.raises(
+        DatabaseException,
+        match="Database error, while muting all member participants",
+    ):
+        await service.mute_all_members_in_chat(
+            chat_id,
+            uuid4(),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
 
     redis.delete.assert_not_awaited()
 

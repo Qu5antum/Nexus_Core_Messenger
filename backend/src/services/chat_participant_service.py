@@ -551,7 +551,7 @@ class ChatParticipantService:
 		)
 
 		logger.info(
-			"Participant successfully muted in chat, chat id: %s, user id: %s, participant id: %s, muted until",
+			"Participant successfully muted in chat, chat id: %s, user id: %s, participant id: %s, muted until: %s",
 			chat_id,
 			current_user_id,
 			participant_id,
@@ -598,7 +598,7 @@ class ChatParticipantService:
 		)
 
 		logger.info(
-			"All member participant successfully muted in chat, chat id: %s, user id: %s, muted until",
+			"All member participant successfully muted in chat, chat id: %s, user id: %s, muted until: %s",
 			chat_id,
 			current_user_id,
 			muted_until.isoformat()
