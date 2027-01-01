@@ -130,12 +130,13 @@ export const searchMessages = (
     }).then(response => response.data)
 
 export const forwardMessage = (
+    chatId: string,
     messageId: string,
     data: ForwardMessageRequest
 ): Promise<ApiDetailResponse> =>
     api
         .post<ApiDetailResponse>(
-            `/api/chat/message/${messageId}/forward_message`,
+            `/api/chat/${chatId}/message/${messageId}/forward_message`,
             data
         )
         .then(response => response.data)
