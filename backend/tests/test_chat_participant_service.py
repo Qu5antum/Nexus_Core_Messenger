@@ -432,6 +432,110 @@ async def test_hide_chat_wraps_database_error_without_invalidating_caches() -> N
 
 
 @pytest.mark.asyncio
+async def test_restore_chat_restores_participant_commits_and_invalidates_caches() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(
+        is_hidden=True,
+        left_at=None,
+        updated_at=None,
+    )
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+
+    result = await service.restore_chat(chat_id, current_user_id)
+
+    assert result == {"detail": "Chat successfully restored"}
+    assert participant.is_hidden is False
+    assert participant.updated_at is not None
+    assert participant.updated_at.tzinfo is not None
+    service.helper.get_chat_or_404.assert_awaited_once_with(chat_id)
+    uow.chat_participants.get_participant_by_user_id_chat_id.assert_awaited_once_with(
+        chat_id,
+        current_user_id,
+    )
+    uow.commit.assert_awaited_once_with()
+    assert redis.delete.await_args_list == [
+        call(f"chats:{current_user_id}"),
+        call(f"chat:{chat_id}:user:{current_user_id}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_restore_chat_rejects_user_without_chat_participant() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = None
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.restore_chat(chat_id, current_user_id)
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_restore_chat_rejects_participant_who_left_chat() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(
+        is_hidden=True,
+        left_at=datetime.now(timezone.utc),
+    )
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+
+    with pytest.raises(AccessDeniedException, match="User not participant in chat"):
+        await service.restore_chat(chat_id, current_user_id)
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_restore_chat_rejects_chat_that_is_already_restored() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(
+        is_hidden=False,
+        left_at=None,
+    )
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+
+    with pytest.raises(BadRequestException, match="Chat already restored"):
+        await service.restore_chat(chat_id, current_user_id)
+
+    uow.commit.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_restore_chat_wraps_database_error_without_invalidating_caches() -> None:
+    service, redis, uow, _ = make_chat_participant_service()
+    chat_id = uuid4()
+    current_user_id = uuid4()
+    participant = SimpleNamespace(
+        is_hidden=True,
+        left_at=None,
+        updated_at=None,
+    )
+    service.helper.get_chat_or_404 = AsyncMock()
+    uow.chat_participants.get_participant_by_user_id_chat_id.return_value = participant
+    uow.commit.side_effect = SQLAlchemyError("commit failed")
+
+    with pytest.raises(DatabaseException, match="Database error, while restoring chat"):
+        await service.restore_chat(chat_id, current_user_id)
+
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_remove_participant_from_chat_deletes_member_invalidates_caches_and_publishes_event() -> None:
     service, redis, uow, _ = make_chat_participant_service()
     chat_id = uuid4()
